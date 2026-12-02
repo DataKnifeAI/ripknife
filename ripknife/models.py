@@ -502,6 +502,25 @@ class MovieManifest(BaseModel):
     skips: list[SkipEntry] = Field(default_factory=list)
     stitch: StitchConfig | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def accept_map_reply_shape(cls, value: object) -> object:
+        """Fill meta.title from disc_name when a map reply omits it."""
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        meta = data.get("meta")
+        meta = dict(meta) if isinstance(meta, dict) else {}
+        title = meta.get("title")
+        if not (isinstance(title, str) and title.strip()):
+            disc_name = meta.get("disc_name")
+            if isinstance(disc_name, str) and disc_name.strip():
+                # Collapse bdmt newlines; strip colon for Plex-safe titles.
+                cleaned = " ".join(disc_name.split())
+                meta["title"] = cleaned.replace(":", " -")
+                data["meta"] = meta
+        return data
+
     @model_validator(mode="after")
     def validate_movie_output(self) -> MovieManifest:
         if not self.output.dir:

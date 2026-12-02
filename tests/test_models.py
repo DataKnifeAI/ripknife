@@ -93,6 +93,23 @@ def test_tv_disc_requires_season_dir() -> None:
         TvDiscManifest.model_validate(data)
 
 
+
+def test_movie_map_reply_fills_title_from_disc_name() -> None:
+    manifest = MovieManifest.model_validate(
+        {
+            "kind": "movie",
+            "meta": {
+                "id": "sinbad-legend-of-the-seven-seas",
+                "disc_name": "Sinbad: Legend of the Seven Seas",
+            },
+            "output": {"dir": "Movies", "filename": "Sinbad - Legend of the Seven Seas (2003).mkv"},
+            "nas": {"share": "/mnt/tn-sas/Anime/Movies", "movies": True},
+            "title_selection": {"mode": "fixed", "title": 1},
+        }
+    )
+    assert manifest.meta.title == "Sinbad - Legend of the Seven Seas"
+
+
 def test_tv_map_reply_fills_season_dir_from_show() -> None:
     manifest = TvDiscManifest.model_validate(
         {
