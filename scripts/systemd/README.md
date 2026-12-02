@@ -77,7 +77,8 @@
 # prints that line. Recovery: put `OPENROUTER_API_KEY` in `.env` (no unit
 # restart), or hand-write `staging/ready/<disc-id>.yaml`. A similar-season
 # prior manifest is mentioned as a template only — it is not copied. Auth
-# gets one retry after `.env` merge; nothing loops silently.
+# gets one retry after `.env` merge. HTTP 429 cools down and retries inside
+# the map call (capped attempts) before MAP_FAILED; nothing else loops silently.
 #
 # Never commit `.env` or a real key.
 #

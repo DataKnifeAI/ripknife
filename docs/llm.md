@@ -33,7 +33,7 @@ The map call returns one JSON object:
 
 Python validates the JSON against the scan and writes `staging/ready/<id>.yaml`. The model does not write the file. `ambiguous` and `stop` do not write a manifest.
 
-Invalid JSON, an unknown action, or a missing key logs `=== ALERT === MAP_AGENT_AUTH` or `MAP_FAILED` on `pipeline.log`, `error.log`, and `map.log`, and sets watcher-state `last_error`. `make watch-status` prints that line. Put the key in `.env`, or hand-write `staging/ready/<disc-id>.yaml`. A similar-season manifest is a template only. It is not copied. Auth gets one retry after the `.env` merge.
+Invalid JSON, an unknown action, or a missing key logs `=== ALERT === MAP_AGENT_AUTH` or `MAP_FAILED` on `pipeline.log`, `error.log`, and `map.log`, and sets watcher-state `last_error`. `make watch-status` prints that line. Put the key in `.env`, or hand-write `staging/ready/<disc-id>.yaml`. A similar-season manifest is a template only. It is not copied. Auth gets one retry after the `.env` merge. HTTP 429 rate limits cool down and retry inside the map call (default 4 attempts, 15s base backoff, capped at 90s; honors `Retry-After` when present) before the insert is marked `MAP_FAILED`.
 
 The map prompt is `skills/map/SKILL.md`, loaded by `build_map_prompt`. Failure, gap, and verify prompts are `skills/failure/SKILL.md`, `skills/gap/SKILL.md`, and `skills/verify/SKILL.md`. An ambiguous disc is JSON `action` `ambiguous` and `manifest` null. Python writes a file only for `write`.
 

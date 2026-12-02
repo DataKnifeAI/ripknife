@@ -12,6 +12,7 @@ import base64
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -42,7 +43,15 @@ HTTP_TIMEOUT_SEC = 20
 MAP_HTTP_TIMEOUT_SEC = 120
 MAP_MAX_TOKENS = 2048
 MAP_ACTIONS = ("write", "stop", "ambiguous")
-
+# OpenRouter 429: cool down and retry before the map call fails the insert.
+# attempts = initial try + retries (4 → up to 3 sleeps).
+MAP_RATE_LIMIT_ATTEMPTS = 4
+MAP_RATE_LIMIT_COOLDOWN_SEC = 15.0
+MAP_RATE_LIMIT_MAX_COOLDOWN_SEC = 90.0
+# Decision calls stay short; one cool-down retry only.
+DECISION_RATE_LIMIT_ATTEMPTS = 2
+DECISION_RATE_LIMIT_COOLDOWN_SEC = 5.0
+Sleeper = Callable[[float], None]
 _CALL_MODEL_ENV = {
     "map": ENV_MAP_MODEL,
     "failure": ENV_FAILURE_MODEL,
@@ -190,6 +199,7 @@ class MapReply:
 class _HttpResult:
     payload: dict[str, Any] | None = None
     failure: str | None = None
+    retry_after_sec: float | None = None
 
 
 def _schema(actions: tuple[str, ...]) -> dict[str, Any]:
@@ -253,6 +263,7 @@ def request_map(
     env: Mapping[str, str] | None = None,
     opener: Opener | None = None,
     timeout: float = MAP_HTTP_TIMEOUT_SEC,
+    sleeper: Sleeper | None = None,
 ) -> MapReply:
     """Ask for one manifest JSON object. Missing key does not call out."""
     key = _api_key(env)
@@ -269,7 +280,15 @@ def request_map(
         "response_format": {"type": "json_object"},
         "messages": [{"role": "user", "content": prompt}],
     }
-    result = _post(body, api_key=key, opener=opener, timeout=timeout)
+    result = _post(
+        body,
+        api_key=key,
+        opener=opener,
+        timeout=timeout,
+        rate_limit_attempts=MAP_RATE_LIMIT_ATTEMPTS,
+        rate_limit_cooldown_sec=MAP_RATE_LIMIT_COOLDOWN_SEC,
+        sleeper=sleeper,
+    )
     if result.payload is None:
         return MapReply(STOP, None, result.failure or "transport")
     return _parse_map(_message_text(result.payload))
@@ -284,6 +303,7 @@ def _decide(
     image_media_type: str | None = None,
     env: Mapping[str, str] | None = None,
     opener: Opener | None = None,
+    sleeper: Sleeper | None = None,
 ) -> str:
     key = _api_key(env)
     if not key:
@@ -303,13 +323,79 @@ def _decide(
             }
         ],
     }
-    result = _post(body, api_key=key, opener=opener, timeout=HTTP_TIMEOUT_SEC)
+    result = _post(
+        body,
+        api_key=key,
+        opener=opener,
+        timeout=HTTP_TIMEOUT_SEC,
+        rate_limit_attempts=DECISION_RATE_LIMIT_ATTEMPTS,
+        rate_limit_cooldown_sec=DECISION_RATE_LIMIT_COOLDOWN_SEC,
+        sleeper=sleeper,
+    )
     if result.payload is None:
         return STOP
     return _parse_action(_message_text(result.payload), frozenset(actions))
 
 
+def _retry_after_sec(exc: urllib.error.HTTPError) -> float | None:
+    """Parse ``Retry-After`` seconds when the provider sends them."""
+    headers = getattr(exc, "headers", None)
+    if headers is None:
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except ValueError:
+        return None
+
+
+def _rate_limit_delay_sec(
+    attempt: int,
+    *,
+    cooldown_sec: float,
+    retry_after_sec: float | None,
+) -> float:
+    """Backoff for rate-limit attempt ``attempt`` (0 = first retry after 429).
+
+    Prefer the provider ``Retry-After`` when present; otherwise exponential
+    cool-down from ``cooldown_sec``. Always capped.
+    """
+    if retry_after_sec is not None:
+        return min(MAP_RATE_LIMIT_MAX_COOLDOWN_SEC, max(0.0, retry_after_sec))
+    exponential = cooldown_sec * (2**attempt)
+    return min(MAP_RATE_LIMIT_MAX_COOLDOWN_SEC, max(cooldown_sec, exponential))
+
+
 def _post(
+    body: dict[str, Any],
+    *,
+    api_key: str,
+    opener: Opener | None,
+    timeout: float,
+    rate_limit_attempts: int = 1,
+    rate_limit_cooldown_sec: float = MAP_RATE_LIMIT_COOLDOWN_SEC,
+    sleeper: Sleeper | None = None,
+) -> _HttpResult:
+    """POST once, or cool down and retry on HTTP 429 up to ``rate_limit_attempts``."""
+    sleep_fn = sleeper if sleeper is not None else time.sleep
+    attempts = max(1, rate_limit_attempts)
+    last = _HttpResult(None, "transport")
+    for attempt in range(attempts):
+        last = _post_once(body, api_key=api_key, opener=opener, timeout=timeout)
+        if last.failure != "resource" or attempt + 1 >= attempts:
+            return last
+        delay = _rate_limit_delay_sec(
+            attempt,
+            cooldown_sec=rate_limit_cooldown_sec,
+            retry_after_sec=last.retry_after_sec,
+        )
+        sleep_fn(delay)
+    return last
+
+
+def _post_once(
     body: dict[str, Any],
     *,
     api_key: str,
@@ -332,9 +418,16 @@ def _post(
         with open_fn(req, timeout=timeout) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
-        failure = "auth" if exc.code in (401, 403) else "resource" if exc.code == 429 else "http"
+        failure = (
+            "auth"
+            if exc.code in (401, 403)
+            else "resource"
+            if exc.code == 429
+            else "http"
+        )
+        retry_after = _retry_after_sec(exc) if failure == "resource" else None
         exc.close()
-        return _HttpResult(None, failure)
+        return _HttpResult(None, failure, retry_after_sec=retry_after)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return _HttpResult(None, "transport")
     try:

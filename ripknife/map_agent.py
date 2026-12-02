@@ -400,7 +400,10 @@ def format_map_alert_lines(
     elif kind == MAP_FAIL_RESOURCE:
         lines = [
             f"{code} — OpenRouter rate limit for disc {disc_id}",
-            f"Action: wait and retry, or hand-write staging/ready/{disc_id}.yaml",
+            (
+                "Action: automatic cool-down retries exhausted; wait and rematch, "
+                f"or hand-write staging/ready/{disc_id}.yaml"
+            ),
         ]
     elif kind == MAP_FAIL_NOT_FOUND:
         lines = [
@@ -1015,7 +1018,21 @@ def run_map_agent(
         if timeout_sec <= 0
         else min(timeout_sec, llm.MAP_HTTP_TIMEOUT_SEC)
     )
-    reply = llm.request_map(prompt, env=merged, opener=opener, timeout=timeout)
+
+    def _rate_limit_sleeper(delay: float) -> None:
+        append_map_log(
+            f"MAP rate-limit cool-down {delay:.0f}s "
+            f"(up to {llm.MAP_RATE_LIMIT_ATTEMPTS} attempts) DISC_ID={disc_id}"
+        )
+        time.sleep(delay)
+
+    reply = llm.request_map(
+        prompt,
+        env=merged,
+        opener=opener,
+        timeout=timeout,
+        sleeper=_rate_limit_sleeper,
+    )
     log_path, log_handle = _open_agent_output_log(disc_id, background=background)
     try:
         log_handle.write(
