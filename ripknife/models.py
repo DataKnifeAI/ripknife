@@ -422,6 +422,21 @@ class TvDiscManifest(BaseModel):
                     parsed = _season_from_manifest_paths(data)
                     if parsed is not None:
                         data["meta"]["season"] = parsed
+        # Map replies often omit output.season_dir; fill from show + season.
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        show = meta.get("show")
+        season = meta.get("season")
+        output = data.get("output")
+        output = dict(output) if isinstance(output, dict) else {}
+        if (
+            not output.get("season_dir")
+            and isinstance(show, str)
+            and show.strip()
+            and isinstance(season, int)
+            and not isinstance(season, bool)
+        ):
+            output["season_dir"] = f"{show.strip()}/Season {season}"
+            data["output"] = output
         return data
 
     @model_validator(mode="after")
