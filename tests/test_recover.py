@@ -84,8 +84,9 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _help_text(stdout: str) -> str:
-    """Plain help text. Rich may color each hyphen and wrap at 80 columns."""
-    return " ".join(_ANSI.sub("", stdout).split())
+    """Plain help text. Rich colors hyphens and wraps lines inside a box."""
+    plain = _ANSI.sub("", stdout).replace("│", " ")
+    return " ".join(plain.split())
 
 _WATCHER_FILES = (
     "ripknife/pipeline.py",
