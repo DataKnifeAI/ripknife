@@ -37,6 +37,9 @@ ENV_VERIFY_MODEL = "RIPKNIFE_LLM_VERIFY_MODEL"
 ENV_VISION_MODEL = "RIPKNIFE_LLM_VISION_MODEL"
 STOP = "stop"
 HTTP_TIMEOUT_SEC = 20
+# Map defaults to a slower model (deepseek-v3.2 ~15–23 tok/s). A TV-disc write
+# plus scan/skill prefill often exceeds the 20s decision-call budget.
+MAP_HTTP_TIMEOUT_SEC = 120
 MAP_MAX_TOKENS = 2048
 MAP_ACTIONS = ("write", "stop", "ambiguous")
 
@@ -249,7 +252,7 @@ def request_map(
     *,
     env: Mapping[str, str] | None = None,
     opener: Opener | None = None,
-    timeout: float = HTTP_TIMEOUT_SEC,
+    timeout: float = MAP_HTTP_TIMEOUT_SEC,
 ) -> MapReply:
     """Ask for one manifest JSON object. Missing key does not call out."""
     key = _api_key(env)

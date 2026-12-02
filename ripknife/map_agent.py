@@ -40,7 +40,7 @@ WORKFLOW = skill_path("map")
 def registry_path() -> Path:
     """Personal registry first, then the tracked example."""
     return resolve_config_file("registry.yaml")
-DEFAULT_TIMEOUT_SEC = llm.HTTP_TIMEOUT_SEC
+DEFAULT_TIMEOUT_SEC = llm.MAP_HTTP_TIMEOUT_SEC
 QUICK_FAIL_SEC = float(os.environ.get("RIPKNIFE_MAP_QUICK_FAIL_SEC", "8"))
 
 MAP_FAIL_AUTH = "auth"
@@ -803,7 +803,11 @@ def run_map_agent(
     append_map_log(
         f"OPENROUTER_API_KEY={key_state} model={llm.resolve_model(merged, call='map')}"
     )
-    timeout = llm.HTTP_TIMEOUT_SEC if timeout_sec <= 0 else min(timeout_sec, llm.HTTP_TIMEOUT_SEC)
+    timeout = (
+        llm.MAP_HTTP_TIMEOUT_SEC
+        if timeout_sec <= 0
+        else min(timeout_sec, llm.MAP_HTTP_TIMEOUT_SEC)
+    )
     reply = llm.request_map(prompt, env=merged, opener=opener, timeout=timeout)
     log_path, log_handle = _open_agent_output_log(disc_id, background=background)
     try:
@@ -890,7 +894,7 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout",
         type=int,
         default=DEFAULT_TIMEOUT_SEC,
-        help=f"HTTP timeout seconds, capped at {llm.HTTP_TIMEOUT_SEC}",
+        help=f"HTTP timeout seconds, capped at {llm.MAP_HTTP_TIMEOUT_SEC}",
     )
     args = parser.parse_args(argv)
     scan_path = (

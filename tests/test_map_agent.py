@@ -65,7 +65,7 @@ def test_background_run_calls_openrouter_not_agent(
             def __exit__(self, *_exc: object) -> None:
                 return None
 
-        assert timeout == llm.HTTP_TIMEOUT_SEC
+        assert timeout == llm.MAP_HTTP_TIMEOUT_SEC
         return _Resp()
 
     rc = map_agent.run_map_agent(
