@@ -126,6 +126,8 @@ def _filename_component(value: str) -> str:
 def episode_filename(show: str, season: int, episode: str, title: str) -> str:
     show_name = _filename_component(show)
     episode_token = _filename_component(episode)
+    if episode_token.isdigit():
+        episode_token = f"{int(episode_token):02d}"
     title_name = _filename_component(title)
     return f"{show_name} - {season}x{episode_token} - {title_name}.mkv"
 

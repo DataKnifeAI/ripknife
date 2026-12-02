@@ -118,7 +118,7 @@ Manifest requirements:
 - Each skips[] entry is `{ makemkv_title, reason }`. `makemkv_title` is the scan title index.
 - A movie sets `output.dir` to `Movies` and `output.filename` to `Title (Year).mkv`. Put the cut name in `output.edition`.
 - `title_selection.mode: fixed` sets `title_selection.title` to the scan index of the feature.
-- A tv_disc sets meta.show and meta.season. Each tracks[] entry is { slot, makemkv_title, episode, title }. episode is a string. slot starts at 1.
+- A tv_disc sets meta.show and meta.season. Each tracks[] entry is { slot, makemkv_title, episode, title }. episode is a zero-padded string (`"01"`, `"02"`). slot starts at 1.
 - Each tracks[].makemkv_title must exist in scan, meet minlength, and match expected duration (~7 min theatrical shorts, ~11 min TV cartoons, ~47 min drama, ~23 min anime)
 - Always set stream_defaults (required for correct player audio/subs):
   - English-language movies / live-action TV / English cartoons: keep_all_tracks true, audio_default eng, omit subtitle_default
