@@ -126,7 +126,7 @@ def test_equal_length_tv_titles_must_all_be_tracks() -> None:
             "slot": index + 1,
             "makemkv_title": index,
             "episode": f"{index + 1:02d}",
-            "title": f"Episode {index + 1}",
+            "title": f"Title {index + 1}",
         }
         for index in range(5)
     ]
