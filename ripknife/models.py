@@ -388,6 +388,12 @@ class TvDiscManifest(BaseModel):
         tracks = data.get("tracks")
         if isinstance(tracks, list):
             used: set[int] = set()
+            for track in tracks:
+                if not isinstance(track, dict) or "slot" not in track:
+                    continue
+                slot = track.get("slot")
+                if isinstance(slot, int) and not isinstance(slot, bool):
+                    used.add(slot)
             next_slot = 1
             normalized: list[object] = []
             for track in tracks:
@@ -402,10 +408,8 @@ class TvDiscManifest(BaseModel):
                     while next_slot in used:
                         next_slot += 1
                     track["slot"] = next_slot
-                slot = track.get("slot")
-                if isinstance(slot, int) and not isinstance(slot, bool):
-                    used.add(slot)
-                    next_slot = max(next_slot, slot + 1)
+                    used.add(next_slot)
+                    next_slot += 1
                 normalized.append(track)
             data["tracks"] = normalized
             if isinstance(data.get("meta"), dict) and "season" not in data["meta"]:

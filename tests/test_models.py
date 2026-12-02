@@ -220,6 +220,27 @@ def test_tv_map_reply_fills_show_season_slot_and_episode() -> None:
     assert manifest.tracks[0].episode == "01"
 
 
+def test_tv_map_reply_skips_reserved_slots() -> None:
+    """A later track that already set slot 1 must keep it; the gap fills around it."""
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {
+                "id": "example-anime-s1-d1",
+                "show": "Example Anime",
+                "season": 1,
+            },
+            "output": {"season_dir": "Example Anime/Season 1"},
+            "tracks": [
+                {"makemkv_title": 0, "episode": "01", "title": "First"},
+                {"slot": 1, "makemkv_title": 1, "episode": "02", "title": "Second"},
+                {"makemkv_title": 2, "episode": "03", "title": "Third"},
+            ],
+        }
+    )
+    assert [track.slot for track in manifest.tracks] == [2, 1, 3]
+
+
 def test_skip_entry_accepts_scan_index() -> None:
     entry = SkipEntry.model_validate({"index": 3, "reason": "extra"})
     assert entry.makemkv_title == 3
