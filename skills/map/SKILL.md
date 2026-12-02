@@ -75,6 +75,8 @@ TV episode order (critical — title index ≠ episode number):
   Do not use placeholders like Episode 1 / Episode 2.
   Multi-disc TV: continue episode numbers across discs of the same season
   (Disc 1 = 01–07, Disc 2 = 08–13). Do not restart at 01 on every disc.
+  Prior same-series manifests are already ripped — continue numbering, but never
+  reuse those episode titles on this disc.
   When the scan title is the same on every playlist and you do not know the episode list,
   return action stop with manifest null. Do not guess.
 

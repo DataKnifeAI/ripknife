@@ -172,3 +172,23 @@ def test_placeholder_labels_need_jacket(label: str) -> None:
 
 def test_real_title_does_not_need_jacket() -> None:
     assert not llm.label_needs_jacket("Example Movie")
+
+
+def test_parse_map_accepts_markdown_fenced_json() -> None:
+    manifest = {
+        "kind": "tv_disc",
+        "meta": {"id": "x", "disc_name": "X", "show": "X", "season": 1},
+        "tracks": [{"slot": 1, "makemkv_title": 0, "episode": "01", "title": "Pilot"}],
+    }
+    body = {"action": "write", "manifest": manifest}
+    fenced = "```json\n" + json.dumps(body) + "\n```"
+    reply = llm._parse_map(fenced)
+    assert reply.action == "write"
+    assert reply.manifest == manifest
+    assert reply.failure is None
+
+
+def test_parse_map_still_accepts_bare_json() -> None:
+    reply = llm._parse_map(json.dumps({"action": "stop", "manifest": None}))
+    assert reply.action == "stop"
+    assert reply.manifest is None

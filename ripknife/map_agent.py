@@ -71,8 +71,11 @@ _RESOURCE_RE = re.compile(
 )
 # Line-start only, so the prompt's mention of the token is not a failure.
 _AMBIGUOUS_RE = re.compile(r"(?m)^MAP_AMBIGUOUS:")
+# Numeric (s1-d2 / season-1-disc-2) and word (season-one-disc-two) suffixes.
+_SEASON_TOKEN = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
 _SERIES_SUFFIX_RE = re.compile(
-    r"-(?:s\d+|season-\d+)(?:-d\d+|-disc-\d+)?(?:-.*)?$",
+    rf"-(?:s\d+|season-{_SEASON_TOKEN})"
+    rf"(?:-d\d+|-disc-{_SEASON_TOKEN})?(?:-.*)?$",
     re.IGNORECASE,
 )
 # Prompt allows staging/ready/<identified-slug>.yaml instead of {disc_id}.yaml
@@ -681,6 +684,146 @@ def build_map_prompt(
     return instruction + context + _local_mapper_notes()
 
 
+def _prior_manifest_prompt_block(disc_id: str, *, limit: int = 2) -> str:
+    """Inline prior same-series YAML so the map model can continue episodes.
+
+    OpenRouter has no filesystem; path-only hints are useless. Prefer
+    ``staging/done`` over config copies; one file per stem.
+    """
+    hits = find_similar_series_manifests(disc_id)
+    if not hits:
+        return ""
+    ranked = sorted(
+        hits,
+        key=lambda p: (0 if "staging/done" in p.as_posix() else 1, str(p)),
+    )
+    chosen: list[Path] = []
+    seen: set[str] = set()
+    for path in ranked:
+        stem = path.stem.lower()
+        if stem in seen:
+            continue
+        seen.add(stem)
+        chosen.append(path)
+        if len(chosen) >= limit:
+            break
+    chunks: list[str] = [
+        "\n\nPrior same-series manifests (ALREADY RIPPED — do not reuse their "
+        "episode titles on this disc). Continue episode numbers after the "
+        "highest already used. Match the track/skip pattern when the disc "
+        "layout matches. Use NEW real episode titles for this disc only "
+        "(official DVD/Blu-ray order). Never paste Episode N placeholders; "
+        "never copy the YAML verbatim:\n"
+    ]
+    for path in chosen:
+        try:
+            body = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if not body:
+            continue
+        chunks.append(f"--- {path} ---\n{body}\n")
+    return "".join(chunks) if len(chunks) > 1 else ""
+
+
+def _season_from_disc_context(scan_json: Path, meta_json: Path) -> int | None:
+    """Best-effort season number from pending meta, identification, or disc name."""
+    for path in (meta_json, scan_json):
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for key in ("season",):
+            value = data.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+                return value
+        ident = data.get("identification")
+        if isinstance(ident, dict):
+            value = ident.get("season")
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+                return value
+        for key in ("bluray_title", "disc_name"):
+            name = data.get(key)
+            if isinstance(name, str) and name.strip():
+                parsed = _season_number_from_label(name)
+                if parsed is not None:
+                    return parsed
+            if isinstance(ident, dict):
+                title = ident.get("bluray_title")
+                if isinstance(title, str) and title.strip():
+                    parsed = _season_number_from_label(title)
+                    if parsed is not None:
+                        return parsed
+    return None
+
+
+_SEASON_WORD = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
+_SEASON_LABEL_RE = re.compile(
+    r"(?:season|series|cour)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b",
+    re.IGNORECASE,
+)
+
+
+def _season_number_from_label(label: str) -> int | None:
+    match = _SEASON_LABEL_RE.search(label or "")
+    if not match:
+        return None
+    token = match.group(1).casefold()
+    if token.isdigit():
+        number = int(token)
+        return number if number >= 1 else None
+    return _SEASON_WORD.get(token)
+
+
+def _disc_label_for_guide(scan_json: Path, meta_json: Path) -> str:
+    for path in (meta_json, scan_json):
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        ident = data.get("identification")
+        if isinstance(ident, dict):
+            title = ident.get("bluray_title")
+            if isinstance(title, str) and title.strip():
+                return title.strip()
+        for key in ("bluray_title", "disc_name"):
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
+
+
+def _episode_guide_prompt_block(scan_json: Path, meta_json: Path) -> str:
+    from ripknife import tvmaze
+
+    label = _disc_label_for_guide(scan_json, meta_json)
+    query = tvmaze.show_query_from_disc_name(label)
+    if not query:
+        return ""
+    season = _season_from_disc_context(scan_json, meta_json) or 1
+    episodes = tvmaze.fetch_season_episode_names(query, season)
+    return tvmaze.format_episode_guide_block(query, season, episodes)
+
+
 def _prompt_with_disc(disc_id: str, scan_json: Path, ready_yaml: Path) -> str:
     prompt = build_map_prompt(disc_id, scan_json, ready_yaml=ready_yaml)
     meta_json = scan_json.parent / f"{disc_id}.meta.json"
@@ -690,12 +833,62 @@ def _prompt_with_disc(disc_id: str, scan_json: Path, ready_yaml: Path) -> str:
     scan_body = scan_json.read_text(encoding="utf-8")
     return (
         prompt
+        + _prior_manifest_prompt_block(disc_id)
+        + _episode_guide_prompt_block(scan_json, meta_json)
         + "\n\nScan JSON:\n"
         + scan_body
         + "\n\nPending meta JSON:\n"
         + meta_body
         + "\n"
     )
+
+
+def _episode_titles_from_yaml(path: Path) -> set[str]:
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    titles: set[str] = set()
+    for track in data.get("tracks") or []:
+        if not isinstance(track, dict):
+            continue
+        title = track.get("title")
+        if isinstance(title, str) and title.strip():
+            titles.add(title.strip().casefold())
+        split = track.get("split")
+        if not isinstance(split, dict):
+            continue
+        for output in split.get("outputs") or []:
+            if not isinstance(output, dict):
+                continue
+            out_title = output.get("title")
+            if isinstance(out_title, str) and out_title.strip():
+                titles.add(out_title.strip().casefold())
+    return titles
+
+
+def _prior_series_episode_titles(disc_id: str) -> set[str]:
+    titles: set[str] = set()
+    for path in find_similar_series_manifests(disc_id):
+        titles |= _episode_titles_from_yaml(path)
+    return titles
+
+
+def _track_episode_titles(model: TvDiscManifest) -> list[str]:
+    titles: list[str] = []
+    for track in model.tracks:
+        if track.split is not None:
+            titles.extend(
+                output.title.strip()
+                for output in track.split.outputs
+                if output.title and output.title.strip()
+            )
+            continue
+        if track.title and track.title.strip():
+            titles.append(track.title.strip())
+    return titles
 
 
 def _validated_manifest(
@@ -715,15 +908,29 @@ def _validated_manifest(
         raise ValueError("manifest disc_name does not match the scan")
     if _SLUG_RE.fullmatch(model.meta.id.strip()) is None:
         raise ValueError("manifest id is not a safe slug")
-    if isinstance(model, TvDiscManifest) and scan_data is not None:
-        missing = dominant_episode_titles_missing(model, scan_data)
-        if missing:
-            listed = ", ".join(str(idx) for idx in missing)
-            raise ValueError(
-                "missing episode titles "
-                f"{listed} at the dominant duration; "
-                "those are episodes, not duplicate copies"
-            )
+    if isinstance(model, TvDiscManifest):
+        if scan_data is not None:
+            missing = dominant_episode_titles_missing(model, scan_data)
+            if missing:
+                listed = ", ".join(str(idx) for idx in missing)
+                raise ValueError(
+                    "missing episode titles "
+                    f"{listed} at the dominant duration; "
+                    "those are episodes, not duplicate copies"
+                )
+        prior_titles = _prior_series_episode_titles(model.meta.id)
+        if prior_titles:
+            reused = [
+                title
+                for title in _track_episode_titles(model)
+                if title.casefold() in prior_titles
+            ]
+            if reused:
+                sample = ", ".join(reused[:3])
+                raise ValueError(
+                    "episode titles already used on a prior disc of this series "
+                    f"({sample}); continue with new titles for this disc"
+                )
     return model
 
 

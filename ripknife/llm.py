@@ -263,7 +263,10 @@ def request_map(
         "temperature": 0,
         "max_tokens": MAP_MAX_TOKENS,
         "reasoning": {"effort": "none"},
-        "response_format": _map_schema(),
+        # json_object (not strict json_schema): Anthropic strict mode often
+        # returns write+empty manifest {}; DeepSeek sometimes wraps fences
+        # (stripped in _parse_map).
+        "response_format": {"type": "json_object"},
         "messages": [{"role": "user", "content": prompt}],
     }
     result = _post(body, api_key=key, opener=opener, timeout=timeout)
@@ -361,9 +364,22 @@ def _message_text(payload: dict[str, Any]) -> str:
     return ""
 
 
+_FENCE_RE = re.compile(
+    r"^\s*```(?:json|JSON)?\s*\r?\n(?P<body>.*?)\r?\n```\s*$",
+    re.DOTALL,
+)
+
+
+def _json_payload(text: str) -> str:
+    """Strip optional markdown fences models wrap around strict JSON."""
+    stripped = text.strip()
+    match = _FENCE_RE.match(stripped)
+    return match.group("body").strip() if match else stripped
+
+
 def _parse_map(text: str) -> MapReply:
     try:
-        data = json.loads(text)
+        data = json.loads(_json_payload(text))
     except json.JSONDecodeError:
         return MapReply(STOP, None, "invalid")
     if not isinstance(data, dict):
@@ -381,7 +397,7 @@ def _parse_map(text: str) -> MapReply:
 
 def _parse_action(text: str, allowed: frozenset[str]) -> str:
     try:
-        data = json.loads(text)
+        data = json.loads(_json_payload(text))
     except json.JSONDecodeError:
         return STOP
     if not isinstance(data, dict):

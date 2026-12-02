@@ -602,6 +602,34 @@ def test_series_prefix_strips_season_disc() -> None:
     assert map_agent.series_prefix("example-show-s4-d1") == "example-show"
     assert map_agent.series_prefix("example-show-s3-d1") == "example-show"
     assert map_agent.series_prefix("example-movie-1983") == "example-movie-1983"
+    assert map_agent.series_prefix("dan-da-dan-season-one-disc-two") == "dan-da-dan"
+    assert map_agent.series_prefix("dan-da-dan-season-one-disc-one") == "dan-da-dan"
+
+
+
+def test_prompt_with_disc_inlines_prior_same_series_yaml(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    prior = done / "dan-da-dan-season-one-disc-one.yaml"
+    prior.write_text(
+        "kind: tv_disc\nmeta:\n  show: DAN DA DAN\ntracks:\n"
+        "- episode: '06'\n  title: A Dangerous Woman Arrives\n",
+        encoding="utf-8",
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "dan-da-dan-season-one-disc-two.scan.json"
+    scan.write_text('{"disc_name": "DAN DA DAN: Season One - Disc Two"}', encoding="utf-8")
+    ready = tmp_path / "staging" / "ready" / "dan-da-dan-season-one-disc-two.yaml"
+    prompt = map_agent._prompt_with_disc(
+        "dan-da-dan-season-one-disc-two", scan, ready
+    )
+    assert "Prior same-series manifests" in prompt
+    assert "A Dangerous Woman Arrives" in prompt
+    assert str(prior) in prompt
 
 
 def test_find_similar_series_manifests_does_not_copy(
