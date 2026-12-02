@@ -53,8 +53,8 @@ from ripknife.nas import (
     eject_disc,
     resolve_delete_local_after_nas,
 )
-from ripknife.plexmatch import write_from_manifest
 from ripknife.paths import NAS_SHARE, STAGING_ROOT, disc_dev, resolve_path
+from ripknife.plexmatch import write_from_manifest
 from ripknife.post_rip_verify import (
     PostRipVerifyError,
     log_verify_failure,

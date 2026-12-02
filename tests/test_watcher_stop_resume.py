@@ -95,8 +95,8 @@ def test_recover_interrupted_promotes_failed_when_disc_present(
     monkeypatch.setattr(pipeline, "flock", lambda *a, **k: nullcontext())
     monkeypatch.setattr(pipeline, "media_present", lambda dev: True)
 
-    from ripknife import paths
     import ripknife.monitor as monitor
+    from ripknife import paths
 
     monkeypatch.setattr(paths, "OUTPUT_ROOT", tmp_path / "output")
     monkeypatch.setattr(monitor, "list_makemkv_processes", lambda device: [])
