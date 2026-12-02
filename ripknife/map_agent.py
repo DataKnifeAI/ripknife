@@ -15,7 +15,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 import yaml
 from pydantic import ValidationError
@@ -40,7 +40,7 @@ WORKFLOW = skill_path("map")
 def registry_path() -> Path:
     """Personal registry first, then the tracked example."""
     return resolve_config_file("registry.yaml")
-DEFAULT_TIMEOUT_SEC = llm.HTTP_TIMEOUT_SEC
+DEFAULT_TIMEOUT_SEC = llm.MAP_HTTP_TIMEOUT_SEC
 QUICK_FAIL_SEC = float(os.environ.get("RIPKNIFE_MAP_QUICK_FAIL_SEC", "8"))
 
 MAP_FAIL_AUTH = "auth"
@@ -300,6 +300,18 @@ def ambiguous_reason_from_scan(scan_json: Path | None) -> str | None:
     if isinstance(reason, str) and reason.strip():
         return reason.strip()
     return "generic volume label; runtime collision"
+
+
+def _clear_bdmt_blocks_ambiguous(scan_data: dict[str, Any]) -> bool:
+    """True when a clear bdmt/fingerprint title means film-collision ambiguous is wrong."""
+    ident = scan_data.get("identification")
+    if not isinstance(ident, dict) or ident.get("ambiguous"):
+        return False
+    for key in ("fingerprint_title", "bluray_title"):
+        value = ident.get(key)
+        if isinstance(value, str) and value.strip():
+            return True
+    return False
 
 
 def _quarantine_ambiguous_yaml(
@@ -791,7 +803,11 @@ def run_map_agent(
     append_map_log(
         f"OPENROUTER_API_KEY={key_state} model={llm.resolve_model(merged, call='map')}"
     )
-    timeout = llm.HTTP_TIMEOUT_SEC if timeout_sec <= 0 else min(timeout_sec, llm.HTTP_TIMEOUT_SEC)
+    timeout = (
+        llm.MAP_HTTP_TIMEOUT_SEC
+        if timeout_sec <= 0
+        else min(timeout_sec, llm.MAP_HTTP_TIMEOUT_SEC)
+    )
     reply = llm.request_map(prompt, env=merged, opener=opener, timeout=timeout)
     log_path, log_handle = _open_agent_output_log(disc_id, background=background)
     try:
@@ -802,7 +818,33 @@ def run_map_agent(
         log_handle.close()
     append_map_log(f"Map output → {log_path}")
 
+    try:
+        scan_data = json.loads(scan_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        append_map_log(f"ERROR: cannot read scan for DISC_ID={disc_id}: {exc}")
+        if not background:
+            emit_map_alerts(disc_id, MAP_FAIL_OTHER, logger=logger, device=device)
+        return 1
+
     if reply.action == "ambiguous":
+        # Film-collision ambiguous is only valid when identify already marked it,
+        # or there is no bdmt/fingerprint title. Models often misuse ambiguous on
+        # clear TV season discs ("… Season One - Disc One").
+        if _clear_bdmt_blocks_ambiguous(scan_data):
+            detail = (
+                "model returned ambiguous despite clear bluray_title; "
+                "hand-write staging/ready or retry map"
+            )
+            append_map_log(f"ERROR: MAP_FAILED DISC_ID={disc_id}: {detail}")
+            if not background:
+                emit_map_alerts(
+                    disc_id,
+                    MAP_FAIL_OTHER,
+                    logger=logger,
+                    device=device,
+                    detail=detail,
+                )
+            return 1
         append_map_log(f"MAP_AMBIGUOUS DISC_ID={disc_id}: model declined to guess")
         emit_map_alerts(
             disc_id,
@@ -822,7 +864,6 @@ def run_map_agent(
         return code
 
     try:
-        scan_data = json.loads(scan_json.read_text(encoding="utf-8"))
         model = _validated_manifest(
             reply.manifest,
             _json_disc_name(scan_json),
@@ -853,7 +894,7 @@ def main(argv: list[str] | None = None) -> int:
         "--timeout",
         type=int,
         default=DEFAULT_TIMEOUT_SEC,
-        help=f"HTTP timeout seconds, capped at {llm.HTTP_TIMEOUT_SEC}",
+        help=f"HTTP timeout seconds, capped at {llm.MAP_HTTP_TIMEOUT_SEC}",
     )
     args = parser.parse_args(argv)
     scan_path = (

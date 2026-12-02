@@ -22,11 +22,12 @@ from ripknife.identify import is_generic_disc_name
 from ripknife.skills import load_skill
 
 OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
-# Cheap model (OpenRouter catalog, 2026-11-20): strict JSON, and images when
-# a volume label is a placeholder. Not a reasoning model. Every call defaults
-# to this id. A per-call env var overrides it; RIPKNIFE_LLM_MODEL overrides
-# whichever calls do not set their own.
-DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
+# Defaults (OpenRouter, ZDR-capable, strict JSON). Map needs stronger judgment
+# for TV season discs (Haiku 5.5 often stops; gpt-5-nano rejects reasoning:none under ZDR); failure/gap/verify stay on the cheap flash model.
+# A per-call env var overrides; RIPKNIFE_LLM_MODEL overrides calls that do not
+# set their own (including map — set RIPKNIFE_LLM_MAP_MODEL to keep map on Haiku).
+DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+DEFAULT_MAP_MODEL = "deepseek/deepseek-v3.2"
 ENV_API_KEY = "OPENROUTER_API_KEY"
 ENV_MODEL = "RIPKNIFE_LLM_MODEL"
 ENV_MAP_MODEL = "RIPKNIFE_LLM_MAP_MODEL"
@@ -36,6 +37,9 @@ ENV_VERIFY_MODEL = "RIPKNIFE_LLM_VERIFY_MODEL"
 ENV_VISION_MODEL = "RIPKNIFE_LLM_VISION_MODEL"
 STOP = "stop"
 HTTP_TIMEOUT_SEC = 20
+# Map defaults to a slower model (deepseek-v3.2 ~15–23 tok/s). A TV-disc write
+# plus scan/skill prefill often exceeds the 20s decision-call budget.
+MAP_HTTP_TIMEOUT_SEC = 120
 MAP_MAX_TOKENS = 2048
 MAP_ACTIONS = ("write", "stop", "ambiguous")
 
@@ -87,7 +91,8 @@ def label_needs_jacket(volume_label: str | None) -> bool:
 def resolve_model(env: Mapping[str, str] | None = None, call: str | None = None) -> str:
     """Model id for one call.
 
-    Per-call env wins, then ``RIPKNIFE_LLM_MODEL``, then the cheap default.
+    Per-call env wins, then ``RIPKNIFE_LLM_MODEL``, then ``DEFAULT_MAP_MODEL``
+    for map / ``DEFAULT_MODEL`` for everything else.
     """
     source = os.environ if env is None else env
     if call:
@@ -97,7 +102,11 @@ def resolve_model(env: Mapping[str, str] | None = None, call: str | None = None)
             if chosen:
                 return chosen
     chosen = str(source.get(ENV_MODEL) or "").strip()
-    return chosen or DEFAULT_MODEL
+    if chosen:
+        return chosen
+    if call == "map":
+        return DEFAULT_MAP_MODEL
+    return DEFAULT_MODEL
 
 
 def classify_disc_failure(
@@ -243,7 +252,7 @@ def request_map(
     *,
     env: Mapping[str, str] | None = None,
     opener: Opener | None = None,
-    timeout: float = HTTP_TIMEOUT_SEC,
+    timeout: float = MAP_HTTP_TIMEOUT_SEC,
 ) -> MapReply:
     """Ask for one manifest JSON object. Missing key does not call out."""
     key = _api_key(env)

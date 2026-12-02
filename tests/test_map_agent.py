@@ -65,7 +65,7 @@ def test_background_run_calls_openrouter_not_agent(
             def __exit__(self, *_exc: object) -> None:
                 return None
 
-        assert timeout == llm.HTTP_TIMEOUT_SEC
+        assert timeout == llm.MAP_HTTP_TIMEOUT_SEC
         return _Resp()
 
     rc = map_agent.run_map_agent(
@@ -79,7 +79,8 @@ def test_background_run_calls_openrouter_not_agent(
     assert len(captured) == 1
     assert captured[0].get_full_url() == llm.OPENROUTER_CHAT_URL
     sent = json.loads(captured[0].data.decode("utf-8"))
-    assert sent["model"] == llm.DEFAULT_MODEL
+    assert sent["model"] == llm.DEFAULT_MAP_MODEL
+    assert sent["model"] == "deepseek/deepseek-v3.2"
     assert "--force" not in sent["messages"][0]["content"]
     assert not (tmp_path / "staging" / "ready" / "test-disc.yaml").exists()
     agent_log = log_root / "map-test-disc.log"
@@ -455,6 +456,68 @@ def test_map_reads_openrouter_key_from_dotenv(
     map_agent.run_map_agent("test-disc", scan_json, background=True, env={}, opener=opener)
     assert captured[0].get_header("Authorization") == "Bearer test-openrouter-key"
     assert llm.ENV_API_KEY not in captured[0].data.decode("utf-8")
+
+
+def test_run_map_agent_rejects_ambiguous_when_bdmt_clear(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Clear season bdmt titles are not film-collision ambiguous."""
+    log_root = _patch_map_paths(monkeypatch, tmp_path)
+    (tmp_path / ".env").write_text("OPENROUTER_API_KEY=test-openrouter-key\n", encoding="utf-8")
+    scan_json = tmp_path / "staging" / "pending" / "season-disc.scan.json"
+    scan_json.parent.mkdir(parents=True)
+    scan_json.write_text(
+        json.dumps(
+            {
+                "disc_name": "DAN DA DAN: Season One - Disc One",
+                "identification": {
+                    "ambiguous": False,
+                    "bluray_title": "DAN DA DAN: Season One - Disc One",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    alerts: list[tuple[str, str]] = []
+
+    def _alert(disc_id: str, kind: str, **kwargs: object) -> list[str]:
+        alerts.append((disc_id, kind))
+        assert "bluray_title" in str(kwargs.get("detail"))
+        return ["alert"]
+
+    monkeypatch.setattr(map_agent, "emit_map_alerts", _alert)
+
+    def opener(_req, timeout=None):
+        body = json.dumps(
+            {"choices": [{"message": {"content": '{"action":"ambiguous","manifest":null}'}}]}
+        ).encode()
+
+        class _Resp:
+            def read(self) -> bytes:
+                return body
+
+            def __enter__(self) -> _Resp:
+                return self
+
+            def __exit__(self, *_exc: object) -> None:
+                return None
+
+        return _Resp()
+
+    rc = map_agent.run_map_agent(
+        "season-disc",
+        scan_json,
+        background=False,
+        env={},
+        opener=opener,
+        device="dev:/dev/sr0",
+    )
+    assert rc == 1
+    assert alerts == [("season-disc", map_agent.MAP_FAIL_OTHER)]
+    text = (log_root / "map.log").read_text(encoding="utf-8")
+    assert "clear bluray_title" in text
+    assert "MAP_AMBIGUOUS DISC_ID=season-disc" not in text
 
 
 def test_build_map_prompt_routes_cartoons_to_anime(tmp_path: Path) -> None:

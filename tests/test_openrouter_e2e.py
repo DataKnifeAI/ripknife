@@ -124,7 +124,7 @@ def test_map_and_decisions_end_to_end(
 
     def urlopen(req: object, timeout: float | None = None) -> _Resp:
         captured.append(req)
-        assert timeout == llm.HTTP_TIMEOUT_SEC
+        assert timeout in (llm.MAP_HTTP_TIMEOUT_SEC, llm.HTTP_TIMEOUT_SEC)
         assert pending, "OpenRouter called with no scripted response"
         return _Resp(pending.pop(0))
 
