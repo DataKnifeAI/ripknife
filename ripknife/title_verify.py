@@ -348,7 +348,38 @@ def validate_tv_tracks(
         if issue := _validate_tv_skip(skip, titles, minlength):
             issues.append(issue)
 
+    missing = dominant_episode_titles_missing(manifest, scan_data)
+    if missing:
+        issues.append(
+            TitleIssue(
+                "error",
+                "missing episode titles "
+                + ", ".join(str(idx) for idx in missing)
+                + " at the dominant duration; those are episodes, not duplicate copies",
+            )
+        )
+
     return issues
+
+
+def dominant_episode_titles_missing(
+    manifest: TvDiscManifest,
+    scan_data: dict | ScanResult,
+) -> list[int]:
+    """Title indexes at the shared episode duration that the manifest does not rip.
+
+    A TV disc with several equal-length titles is an episode set. The duration
+    outlier is the play-all. Chapter extracts from that play-all are a different
+    layout and are not checked here.
+    """
+    if any(track.extract_chapter or track.split for track in manifest.tracks):
+        return []
+    titles = _resolve_titles(scan_data)
+    summary = analyze_obfuscation(titles)
+    if not summary.detected:
+        return []
+    tracked = {track.makemkv_title for track in manifest.tracks}
+    return sorted(idx for idx in summary.cluster_indices if idx not in tracked)
 
 
 def _movie_title_index(manifest: MovieManifest, titles: dict[int, TitleInfo]) -> int | None:

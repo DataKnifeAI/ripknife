@@ -199,6 +199,27 @@ def test_movie_map_reply_fills_dir_and_fixed_title() -> None:
     assert bare.output.filename == "Example Movie (1991).mkv"
 
 
+def test_tv_map_reply_fills_show_season_slot_and_episode() -> None:
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {
+                "id": "example-anime-s1-d1",
+                "title": "Example Anime",
+                "disc_name": "Example Anime S1 D1",
+            },
+            "output": {"season_dir": "Example Anime/Season 1"},
+            "tracks": [
+                {"makemkv_title": 0, "season": 1, "episode": 1, "title": "Start"},
+            ],
+        }
+    )
+    assert manifest.meta.show == "Example Anime"
+    assert manifest.meta.season == 1
+    assert manifest.tracks[0].slot == 1
+    assert manifest.tracks[0].episode == "01"
+
+
 def test_skip_entry_accepts_scan_index() -> None:
     entry = SkipEntry.model_validate({"index": 3, "reason": "extra"})
     assert entry.makemkv_title == 3
