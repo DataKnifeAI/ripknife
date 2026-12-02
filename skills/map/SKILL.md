@@ -38,6 +38,8 @@ Naming (critical):
 - When two well-known films share the feature runtime and you have no fingerprint, bdmt title, or explicit user ID: do not pick one and do not write YAML. Return JSON with action ambiguous and manifest null.
   Example: North Film (1987) and South Film (2006) can share ~1:49:32. Extras such as a short unused-scenes clip and a trailer on a LOGICAL_VOLUME_ID disc do not choose between them. The pressing is North Film only when identification.fingerprint_title says so.
 - If identification.ambiguous is true, the collision is already known. Return JSON with action ambiguous and manifest null. Do not write YAML.
+- Never return action ambiguous when identification.ambiguous is false and identification.bluray_title or fingerprint_title is set.
+  Clear season discs (e.g. "DAN DA DAN: Season One - Disc One") are TV maps, not film runtime collisions. Write the TV disc YAML, or return stop if episode names are unknown.
 - meta.title_candidates / meta.preferred_id / meta.identified_title are hints. Ignore them when they contradict a fingerprint or when the disc is ambiguous.
 - If still unknown after hints + research, leave pending and do NOT invent a placeholder title. Do not write YAML.
 
@@ -47,7 +49,10 @@ Do NOT write directly to configs/ — Process 2 rips from staging/ready. Do not 
 Title research steps (do these in order):
 1. Parse scan JSON: disc_name, titles[], obfuscation block (if any), identification block (if any). Read meta.json.
 2. Identify the work: TV show+season+disc OR movie Title (Year). Do not treat disc_name as the title when it is generic.
-3. If identification.ambiguous is true, or you find two well-known films at this runtime without a fingerprint, bdmt title, or user ID: return action ambiguous and manifest null. Do not write YAML. Else if identification.fingerprint_title is set, use it (authoritative). Else if identification.bluray_title is set, use it (with year from candidates/web if needed). A single runtime candidate is a hint only — do not pick it when another well-known film shares that runtime. Never override a fingerprint with extras, chapter lengths, or a studio stamp.
+3. If identification.ambiguous is true: return action ambiguous and manifest null. Do not write YAML.
+   Else if you find two well-known films at this runtime without a fingerprint, bdmt title, or user ID: return action ambiguous and manifest null.
+   Else if identification.fingerprint_title is set, use it (authoritative). Else if identification.bluray_title is set, use it (with year from candidates/web if needed) — for TV season discs, map episodes; do not return ambiguous.
+   A single runtime candidate is a hint only — do not pick it when another well-known film shares that runtime. Never override a fingerprint with extras, chapter lengths, or a studio stamp.
 4. If title_count > 50: treat as likely Blu-ray playlist obfuscation — read duplicate_count, dominant_duration_sec, recommended_title, decoy_indices.
 5. If obfuscation.detected or duplicate_count >= 5:
    - Movies: title_selection.mode auto_feature, or fixed at recommended_title. Add every decoy_indices entry to skips[] with reason "decoy playlist (duration outlier)".

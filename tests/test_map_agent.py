@@ -457,6 +457,68 @@ def test_map_reads_openrouter_key_from_dotenv(
     assert llm.ENV_API_KEY not in captured[0].data.decode("utf-8")
 
 
+def test_run_map_agent_rejects_ambiguous_when_bdmt_clear(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Clear season bdmt titles are not film-collision ambiguous."""
+    log_root = _patch_map_paths(monkeypatch, tmp_path)
+    (tmp_path / ".env").write_text("OPENROUTER_API_KEY=test-openrouter-key\n", encoding="utf-8")
+    scan_json = tmp_path / "staging" / "pending" / "season-disc.scan.json"
+    scan_json.parent.mkdir(parents=True)
+    scan_json.write_text(
+        json.dumps(
+            {
+                "disc_name": "DAN DA DAN: Season One - Disc One",
+                "identification": {
+                    "ambiguous": False,
+                    "bluray_title": "DAN DA DAN: Season One - Disc One",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    alerts: list[tuple[str, str]] = []
+
+    def _alert(disc_id: str, kind: str, **kwargs: object) -> list[str]:
+        alerts.append((disc_id, kind))
+        assert "bluray_title" in str(kwargs.get("detail"))
+        return ["alert"]
+
+    monkeypatch.setattr(map_agent, "emit_map_alerts", _alert)
+
+    def opener(_req, timeout=None):
+        body = json.dumps(
+            {"choices": [{"message": {"content": '{"action":"ambiguous","manifest":null}'}}]}
+        ).encode()
+
+        class _Resp:
+            def read(self) -> bytes:
+                return body
+
+            def __enter__(self) -> _Resp:
+                return self
+
+            def __exit__(self, *_exc: object) -> None:
+                return None
+
+        return _Resp()
+
+    rc = map_agent.run_map_agent(
+        "season-disc",
+        scan_json,
+        background=False,
+        env={},
+        opener=opener,
+        device="dev:/dev/sr0",
+    )
+    assert rc == 1
+    assert alerts == [("season-disc", map_agent.MAP_FAIL_OTHER)]
+    text = (log_root / "map.log").read_text(encoding="utf-8")
+    assert "clear bluray_title" in text
+    assert "MAP_AMBIGUOUS DISC_ID=season-disc" not in text
+
+
 def test_build_map_prompt_routes_cartoons_to_anime(tmp_path: Path) -> None:
     scan_json = tmp_path / "foo.scan.json"
     scan_json.write_text("{}", encoding="utf-8")
