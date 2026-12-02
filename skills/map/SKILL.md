@@ -65,6 +65,10 @@ TV episode order (critical — title index ≠ episode number):
 - Pair each title to an episode using playlist/title name, duration, chapter cards,
   box art, and known lists (TheTVDB DVD order, prior manifests in the config directory).
   Then set tracks[].makemkv_title to the matching scan index.
+- Each tracks[].title must be the real episode name. Titles must be unique on the disc.
+  Do not reuse one name for every track. Do not invent titles from a related series.
+  When the scan title is the same on every playlist and you do not know the episode list,
+  return action stop with manifest null. Do not guess.
 
 Theatrical shorts compilations (critical — not a TV broadcast season):
 - Anthology / theatrical-shorts discs: kind tv_disc, Anime library

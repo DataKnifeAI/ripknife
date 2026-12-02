@@ -431,6 +431,23 @@ class TvDiscManifest(BaseModel):
         slots = [t.slot for t in self.tracks]
         if len(slots) != len(set(slots)):
             raise ValueError("track slots must be unique")
+        episode_titles: list[str] = []
+        for track in self.tracks:
+            if track.split is not None:
+                episode_titles.extend(
+                    output.title.strip()
+                    for output in track.split.outputs
+                    if output.title and output.title.strip()
+                )
+                continue
+            if track.title and track.title.strip():
+                episode_titles.append(track.title.strip())
+        lowered = [title.casefold() for title in episode_titles]
+        if len(lowered) != len(set(lowered)):
+            raise ValueError(
+                "episode titles must be unique; "
+                "a repeated title usually means the map invented names"
+            )
         by_title: dict[int, list[tuple[int, int, int]]] = {}
         for track in self.tracks:
             if track.extract_chapter is None:
