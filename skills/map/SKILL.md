@@ -49,7 +49,9 @@ Title research steps (do these in order):
 2. Identify the work: TV show+season+disc OR movie Title (Year). Do not treat disc_name as the title when it is generic.
 3. If identification.ambiguous is true, or you find two well-known films at this runtime without a fingerprint, bdmt title, or user ID: return action ambiguous and manifest null. Do not write YAML. Else if identification.fingerprint_title is set, use it (authoritative). Else if identification.bluray_title is set, use it (with year from candidates/web if needed). A single runtime candidate is a hint only — do not pick it when another well-known film shares that runtime. Never override a fingerprint with extras, chapter lengths, or a studio stamp.
 4. If title_count > 50: treat as likely Blu-ray playlist obfuscation — read duplicate_count, dominant_duration_sec, recommended_title, decoy_indices.
-5. If obfuscation.detected or duplicate_count >= 5: for movies use title_selection.mode auto_feature (or fixed at recommended_title); add every decoy_indices entry to skips[] with reason "decoy playlist (duration outlier)".
+5. If obfuscation.detected or duplicate_count >= 5:
+   - Movies: title_selection.mode auto_feature, or fixed at recommended_title. Add every decoy_indices entry to skips[] with reason "decoy playlist (duration outlier)".
+   - TV: decoy_indices are the duration outliers, usually the play-all. Skip those. Every other title at dominant_duration_sec is its own episode track. Equal episode runtimes are the episode set. Do not skip them as duplicate copies of one feature.
 6. DVD / TV scene-jump risk: skip title 0 play-all; if early indices are suspicious (COPYRIGHT/FBI/WARNING, short duration, Notes-style flags), check later titles (N+1, N+2). Use split for 2-chapter ~20min titles; extract_chapter for play-all-only episodes.
 7. Cross-reference the registry path in the disc context and completed manifests in the config directory for the same show — match episode numbering and makemkv index style (TINFO vs MSG).
    MakeMKV title index is NOT episode order — do not number 09, 10, … from sequential t9, t10. Pair by playlist/title name, duration, chapter cards, and known episode lists (TheTVDB DVD order), then set makemkv_title to the matching scan index.
@@ -116,6 +118,7 @@ Manifest requirements:
 - Each skips[] entry is `{ makemkv_title, reason }`. `makemkv_title` is the scan title index.
 - A movie sets `output.dir` to `Movies` and `output.filename` to `Title (Year).mkv`. Put the cut name in `output.edition`.
 - `title_selection.mode: fixed` sets `title_selection.title` to the scan index of the feature.
+- A tv_disc sets meta.show and meta.season. Each tracks[] entry is { slot, makemkv_title, episode, title }. episode is a zero-padded string (`"01"`, `"02"`). slot starts at 1.
 - Each tracks[].makemkv_title must exist in scan, meet minlength, and match expected duration (~7 min theatrical shorts, ~11 min TV cartoons, ~47 min drama, ~23 min anime)
 - Always set stream_defaults (required for correct player audio/subs):
   - English-language movies / live-action TV / English cartoons: keep_all_tracks true, audio_default eng, omit subtitle_default
@@ -139,5 +142,6 @@ JSON object:
 - keys action and manifest only
 - action is write, stop, or ambiguous
 - write: manifest is one tv_disc or movie object
+- kind is a top-level key on the manifest
 - stop or ambiguous: manifest is null
 - ambiguous: do not guess a title

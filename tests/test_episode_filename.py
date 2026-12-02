@@ -68,3 +68,15 @@ def test_show_slash_and_punctuation_stay_one_component() -> None:
     assert Path(name).name == name
     assert "?" in name
     assert ":" in name
+
+
+def test_numeric_episode_is_zero_padded() -> None:
+    assert episode_filename("Example Anime", 1, "1", "Start") == (
+        "Example Anime - 1x01 - Start.mkv"
+    )
+    assert episode_filename("Example Anime", 1, "01", "Start") == (
+        "Example Anime - 1x01 - Start.mkv"
+    )
+    assert episode_filename("Example Anime", 12, "249", "Chapter") == (
+        "Example Anime - 12x249 - Chapter.mkv"
+    )

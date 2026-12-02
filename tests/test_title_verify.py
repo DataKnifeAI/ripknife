@@ -106,6 +106,70 @@ def test_validate_tv_short_episode_suggests_later_title() -> None:
     assert any("check later title 1" in i.message for i in issues)
 
 
+def _episode_cluster_scan() -> ScanResult:
+    titles = {
+        index: TitleInfo(index=index, duration="0:23:42", duration_sec=1422, name="Example")
+        for index in range(5)
+    }
+    titles[5] = TitleInfo(index=5, duration="1:58:30", duration_sec=7110, name="Example")
+    return ScanResult(raw="", titles=titles)
+
+
+def test_equal_length_tv_titles_must_all_be_tracks() -> None:
+    scan = _episode_cluster_scan()
+    one = _tv_manifest(makemkv_title=0)
+    issues = validate_tv_tracks(one, scan)
+    assert any(issue.level == "error" and "missing episode titles" in issue.message for issue in issues)
+
+    tracks = [
+        {
+            "slot": index + 1,
+            "makemkv_title": index,
+            "episode": f"{index + 1:02d}",
+            "title": f"Episode {index + 1}",
+        }
+        for index in range(5)
+    ]
+    covered = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "example-anime-s1-d1", "show": "Example Anime", "season": 1},
+            "output": {"season_dir": "Example Anime/Season 1"},
+            "tracks": tracks,
+        }
+    )
+    assert not [
+        issue
+        for issue in validate_tv_tracks(covered, scan)
+        if "missing episode titles" in issue.message
+    ]
+
+
+def test_chapter_extract_skips_dominant_episode_check() -> None:
+    scan = _episode_cluster_scan()
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "example-anime-s1-d1", "show": "Example Anime", "season": 1},
+            "output": {"season_dir": "Example Anime/Season 1"},
+            "tracks": [
+                {
+                    "slot": 1,
+                    "makemkv_title": 5,
+                    "episode": "01",
+                    "title": "Start",
+                    "extract_chapter": {"chapter_index": 0, "chapter_end": 1},
+                }
+            ],
+        }
+    )
+    assert not [
+        issue
+        for issue in validate_tv_tracks(manifest, scan)
+        if "missing episode titles" in issue.message
+    ]
+
+
 def test_validate_tv_split_skips_short_standalone_check() -> None:
     manifest = TvDiscManifest.model_validate(
         {

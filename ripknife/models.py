@@ -326,6 +326,37 @@ class StitchConfig(BaseModel):
     )
 
 
+_SEASON_DIR = re.compile(r"Season\s+(\d+)\b", re.IGNORECASE)
+
+
+def prepare_manifest_dict(raw: dict) -> dict:
+    """Lift ``kind`` out of ``meta`` when a map reply nests it there."""
+    if not isinstance(raw, dict):
+        return raw
+    data = dict(raw)
+    meta = data.get("meta")
+    if isinstance(meta, dict) and not data.get("kind"):
+        kind = meta.get("kind")
+        if kind in ("tv_disc", "movie"):
+            meta = dict(meta)
+            meta.pop("kind", None)
+            data["meta"] = meta
+            data["kind"] = kind
+    return data
+
+
+def _season_from_manifest_paths(data: dict) -> int | None:
+    output = data.get("output") if isinstance(data.get("output"), dict) else {}
+    nas = data.get("nas") if isinstance(data.get("nas"), dict) else {}
+    for text in (output.get("season_dir"), nas.get("subdir")):
+        if not isinstance(text, str):
+            continue
+        match = _SEASON_DIR.search(text)
+        if match:
+            return int(match.group(1))
+    return None
+
+
 class TvDiscManifest(BaseModel):
     kind: Literal["tv_disc"]
     meta: TvMeta
@@ -338,6 +369,60 @@ class TvDiscManifest(BaseModel):
     stream_defaults: StreamDefaultsConfig | None = None
     tracks: list[TvTrack] = Field(min_length=1)
     skips: list[SkipEntry] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_map_reply_shape(cls, value: object) -> object:
+        """Fill show, season, slot, and string episode when a map reply omits them."""
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        meta = data.get("meta")
+        if isinstance(meta, dict):
+            meta = dict(meta)
+            meta.pop("kind", None)
+            title = meta.get("title")
+            if not meta.get("show") and isinstance(title, str) and title.strip():
+                meta["show"] = title.strip()
+            data["meta"] = meta
+        tracks = data.get("tracks")
+        if isinstance(tracks, list):
+            # Resume uses ``slot >= start_at``. Slots must follow list order.
+            # If any track omits slot, number every track 1..N in that order.
+            missing_slot = any(
+                isinstance(track, dict) and "slot" not in track for track in tracks
+            )
+            normalized: list[object] = []
+            position = 0
+            for track in tracks:
+                if not isinstance(track, dict):
+                    normalized.append(track)
+                    continue
+                track = dict(track)
+                episode = track.get("episode")
+                if isinstance(episode, int) and not isinstance(episode, bool):
+                    track["episode"] = f"{episode:02d}" if episode < 100 else str(episode)
+                elif isinstance(episode, str) and episode.strip().isdigit():
+                    number = int(episode.strip())
+                    track["episode"] = f"{number:02d}" if number < 100 else str(number)
+                position += 1
+                if missing_slot:
+                    track["slot"] = position
+                normalized.append(track)
+            data["tracks"] = normalized
+            if isinstance(data.get("meta"), dict) and "season" not in data["meta"]:
+                seasons = {
+                    item.get("season")
+                    for item in normalized
+                    if isinstance(item, dict) and isinstance(item.get("season"), int)
+                }
+                if len(seasons) == 1:
+                    data["meta"]["season"] = seasons.pop()
+                else:
+                    parsed = _season_from_manifest_paths(data)
+                    if parsed is not None:
+                        data["meta"]["season"] = parsed
+        return data
 
     @model_validator(mode="after")
     def validate_tv_output(self) -> TvDiscManifest:

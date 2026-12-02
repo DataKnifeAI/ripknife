@@ -21,7 +21,7 @@ import yaml
 from pydantic import ValidationError
 
 from ripknife import llm
-from ripknife.models import MovieManifest, TvDiscManifest
+from ripknife.models import MovieManifest, TvDiscManifest, prepare_manifest_dict
 from ripknife.paths import (
     LOG_ROOT,
     ROOT,
@@ -30,6 +30,7 @@ from ripknife.paths import (
     resolve_config_file,
 )
 from ripknife.skills import read_skill, skill_path
+from ripknife.title_verify import dominant_episode_titles_missing
 
 MAP_LOG = LOG_ROOT / "map.log"
 READY_DIR = ROOT / "staging" / "ready"
@@ -688,7 +689,9 @@ def _prompt_with_disc(disc_id: str, scan_json: Path, ready_yaml: Path) -> str:
 def _validated_manifest(
     raw: dict,
     scan_name: str | None,
+    scan_data: dict | None = None,
 ) -> MovieManifest | TvDiscManifest:
+    raw = prepare_manifest_dict(raw)
     kind = raw.get("kind")
     if kind == "movie":
         model: MovieManifest | TvDiscManifest = MovieManifest.model_validate(raw)
@@ -700,6 +703,15 @@ def _validated_manifest(
         raise ValueError("manifest disc_name does not match the scan")
     if _SLUG_RE.fullmatch(model.meta.id.strip()) is None:
         raise ValueError("manifest id is not a safe slug")
+    if isinstance(model, TvDiscManifest) and scan_data is not None:
+        missing = dominant_episode_titles_missing(model, scan_data)
+        if missing:
+            listed = ", ".join(str(idx) for idx in missing)
+            raise ValueError(
+                "missing episode titles "
+                f"{listed} at the dominant duration; "
+                "those are episodes, not duplicate copies"
+            )
     return model
 
 
@@ -810,7 +822,12 @@ def run_map_agent(
         return code
 
     try:
-        model = _validated_manifest(reply.manifest, _json_disc_name(scan_json))
+        scan_data = json.loads(scan_json.read_text(encoding="utf-8"))
+        model = _validated_manifest(
+            reply.manifest,
+            _json_disc_name(scan_json),
+            scan_data,
+        )
         dest = _write_ready_manifest(model)
     except (ValidationError, ValueError, OSError) as exc:
         append_map_log(f"ERROR: manifest rejected for DISC_ID={disc_id}: {exc}")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -12,55 +13,53 @@ from typer.testing import CliRunner
 from ripknife.cli import app
 from ripknife.recover import (
     BUDGET_SUMMARY,
-    IGNORE_READ_KEYS,
-    SMALL_BAD_MAX,
-    STALL_LIMIT_SEC,
     FAILURE_RETRY_NORMAL,
     FAILURE_START_RECOVERY,
     FAILURE_STOP,
     FAILURE_WAIT_REINSERT,
+    IGNORE_READ_KEYS,
+    SMALL_BAD_MAX,
+    STALL_LIMIT_SEC,
+    AlignPiece,
     LadderState,
     LadderStep,
     MapStatus,
-    AlignPiece,
     Span,
     advance_ladder,
-    assess_verify,
     assert_resume_paths,
+    assess_drive_remux_verify,
+    assess_verify,
+    bad_sector_failure,
     block_device,
+    build_align_plan,
     build_ddrescue_cmd,
     build_ffmpeg_remux_cmd,
     build_ladder_ddrescue_cmd,
     build_makemkv_cmd,
-    build_align_plan,
     build_stitch_plan,
     build_verify_plan,
-    default_mapfile,
+    choose_remux_speed,
     collect_verify_errors,
-    verify_stderr_errors,
+    decide_failure_action,
+    default_mapfile,
     device_lock_held,
+    drive_remux_reported_read_errors,
     empty_span_decision,
-    execute_align,
     estimate_skip,
+    execute_align,
+    execute_capped_step,
     execute_ddrescue,
     execute_makemkv,
-    makemkv_device,
-    assess_drive_remux_verify,
-    choose_remux_speed,
-    drive_remux_reported_read_errors,
-    makemkv_clock_matches,
     format_recovery_plan,
-    makemkv_log_succeeded,
     last_rescued_speed,
+    makemkv_clock_matches,
+    makemkv_device,
+    makemkv_log_succeeded,
     map_holes,
     nas_copy_allowed,
     next_recovery_step,
     next_zero_gain_streak,
-    bad_sector_failure,
-    decide_failure_action,
-    execute_capped_step,
     normal_mode_failed,
-    run_capped_sector_recovery,
     parse_ddrescue_map,
     parse_ddrescuelog_status,
     parse_skip,
@@ -72,13 +71,22 @@ from ripknife.recover import (
     render_recovery_report,
     render_settings,
     resolve_ddrescue,
+    run_capped_sector_recovery,
     scoped_ignore_read_errors,
     span_copy_complete,
     split_span_once,
     under_output,
+    verify_stderr_errors,
 )
 
 runner = CliRunner()
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _help_text(stdout: str) -> str:
+    """Plain help text. Rich colors hyphens and wraps lines inside a box."""
+    plain = _ANSI.sub("", stdout).replace("│", " ")
+    return " ".join(plain.split())
 
 _WATCHER_FILES = (
     "ripknife/pipeline.py",
@@ -110,9 +118,10 @@ def test_help_lists_recovery_commands() -> None:
 def test_stitch_help_shows_example_ranges() -> None:
     result = runner.invoke(app, ["recover", "stitch", "--help"])
     assert result.exit_code == 0, result.output
-    assert "42:31-43:17" in result.stdout
-    assert "44:36-45:05" in result.stdout
-    assert "not a default" in result.stdout
+    text = _help_text(result.stdout)
+    assert "42:31-43:17" in text
+    assert "44:36-45:05" in text
+    assert "not a default" in text
 
 
 def test_missing_device_does_not_run(no_subprocess) -> None:
@@ -417,7 +426,7 @@ def test_dry_run_stitch_requires_duration(no_subprocess) -> None:
 def test_ddrescue_help_states_post_stitch_order() -> None:
     result = runner.invoke(app, ["recover", "ddrescue", "--help"])
     assert result.exit_code == 0, result.output
-    text = result.stdout
+    text = _help_text(result.stdout)
     assert "--retrim" in text
     assert "eject -x 25" in text
     assert "sdparm --command=speed=4500" in text
@@ -1344,9 +1353,10 @@ def test_auto_clean_map_prints_drive_not_iso(
 def test_auto_help_states_it_does_not_open_the_drive() -> None:
     result = runner.invoke(app, ["recover", "auto", "--help"])
     assert result.exit_code == 0, result.output
-    assert "Does not open the drive" in result.stdout
-    assert "Watchers never" in result.stdout
-    assert "--dry-run" in result.stdout
+    text = _help_text(result.stdout)
+    assert "Does not open the drive" in text
+    assert "Watchers never" in text
+    assert "--dry-run" in text
 
 
 def _align(pieces: list[AlignPiece], dest: Path, feature: float):

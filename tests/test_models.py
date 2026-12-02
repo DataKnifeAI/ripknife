@@ -199,6 +199,62 @@ def test_movie_map_reply_fills_dir_and_fixed_title() -> None:
     assert bare.output.filename == "Example Movie (1991).mkv"
 
 
+def test_tv_map_reply_fills_show_season_slot_and_episode() -> None:
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {
+                "id": "example-anime-s1-d1",
+                "title": "Example Anime",
+                "disc_name": "Example Anime S1 D1",
+            },
+            "output": {"season_dir": "Example Anime/Season 1"},
+            "tracks": [
+                {"makemkv_title": 0, "season": 1, "episode": 1, "title": "Start"},
+            ],
+        }
+    )
+    assert manifest.meta.show == "Example Anime"
+    assert manifest.meta.season == 1
+    assert manifest.tracks[0].slot == 1
+    assert manifest.tracks[0].episode == "01"
+
+
+def test_tv_map_reply_pads_string_episode() -> None:
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "example-anime-s1-d1", "show": "Example Anime", "season": 1},
+            "output": {"season_dir": "Example Anime/Season 1"},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 0, "episode": "1", "title": "Start"},
+            ],
+        }
+    )
+    assert manifest.tracks[0].episode == "01"
+
+
+def test_tv_map_reply_numbers_slots_in_list_order() -> None:
+    """Any omitted slot renumbers the list 1..N so resume ``slot >= start`` stays safe."""
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {
+                "id": "example-anime-s1-d1",
+                "show": "Example Anime",
+                "season": 1,
+            },
+            "output": {"season_dir": "Example Anime/Season 1"},
+            "tracks": [
+                {"makemkv_title": 0, "episode": "01", "title": "First"},
+                {"slot": 1, "makemkv_title": 1, "episode": "02", "title": "Second"},
+                {"makemkv_title": 2, "episode": "03", "title": "Third"},
+            ],
+        }
+    )
+    assert [track.slot for track in manifest.tracks] == [1, 2, 3]
+
+
 def test_skip_entry_accepts_scan_index() -> None:
     entry = SkipEntry.model_validate({"index": 3, "reason": "extra"})
     assert entry.makemkv_title == 3
