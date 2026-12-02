@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,12 @@ from ripknife.recover import (
 )
 
 runner = CliRunner()
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _help_text(stdout: str) -> str:
+    """Plain help text. Rich may color each hyphen and wrap at 80 columns."""
+    return " ".join(_ANSI.sub("", stdout).split())
 
 _WATCHER_FILES = (
     "ripknife/pipeline.py",
@@ -110,9 +117,10 @@ def test_help_lists_recovery_commands() -> None:
 def test_stitch_help_shows_example_ranges() -> None:
     result = runner.invoke(app, ["recover", "stitch", "--help"])
     assert result.exit_code == 0, result.output
-    assert "42:31-43:17" in result.stdout
-    assert "44:36-45:05" in result.stdout
-    assert "not a default" in result.stdout
+    text = _help_text(result.stdout)
+    assert "42:31-43:17" in text
+    assert "44:36-45:05" in text
+    assert "not a default" in text
 
 
 def test_missing_device_does_not_run(no_subprocess) -> None:
@@ -417,7 +425,7 @@ def test_dry_run_stitch_requires_duration(no_subprocess) -> None:
 def test_ddrescue_help_states_post_stitch_order() -> None:
     result = runner.invoke(app, ["recover", "ddrescue", "--help"])
     assert result.exit_code == 0, result.output
-    text = result.stdout
+    text = _help_text(result.stdout)
     assert "--retrim" in text
     assert "eject -x 25" in text
     assert "sdparm --command=speed=4500" in text
@@ -1344,9 +1352,10 @@ def test_auto_clean_map_prints_drive_not_iso(
 def test_auto_help_states_it_does_not_open_the_drive() -> None:
     result = runner.invoke(app, ["recover", "auto", "--help"])
     assert result.exit_code == 0, result.output
-    assert "Does not open the drive" in result.stdout
-    assert "Watchers never" in result.stdout
-    assert "--dry-run" in result.stdout
+    text = _help_text(result.stdout)
+    assert "Does not open the drive" in text
+    assert "Watchers never" in text
+    assert "--dry-run" in text
 
 
 def _align(pieces: list[AlignPiece], dest: Path, feature: float):
