@@ -387,15 +387,13 @@ class TvDiscManifest(BaseModel):
             data["meta"] = meta
         tracks = data.get("tracks")
         if isinstance(tracks, list):
-            used: set[int] = set()
-            for track in tracks:
-                if not isinstance(track, dict) or "slot" not in track:
-                    continue
-                slot = track.get("slot")
-                if isinstance(slot, int) and not isinstance(slot, bool):
-                    used.add(slot)
-            next_slot = 1
+            # Resume uses ``slot >= start_at``. Slots must follow list order.
+            # If any track omits slot, number every track 1..N in that order.
+            missing_slot = any(
+                isinstance(track, dict) and "slot" not in track for track in tracks
+            )
             normalized: list[object] = []
+            position = 0
             for track in tracks:
                 if not isinstance(track, dict):
                     normalized.append(track)
@@ -404,12 +402,12 @@ class TvDiscManifest(BaseModel):
                 episode = track.get("episode")
                 if isinstance(episode, int) and not isinstance(episode, bool):
                     track["episode"] = f"{episode:02d}" if episode < 100 else str(episode)
-                if "slot" not in track:
-                    while next_slot in used:
-                        next_slot += 1
-                    track["slot"] = next_slot
-                    used.add(next_slot)
-                    next_slot += 1
+                elif isinstance(episode, str) and episode.strip().isdigit():
+                    number = int(episode.strip())
+                    track["episode"] = f"{number:02d}" if number < 100 else str(number)
+                position += 1
+                if missing_slot:
+                    track["slot"] = position
                 normalized.append(track)
             data["tracks"] = normalized
             if isinstance(data.get("meta"), dict) and "season" not in data["meta"]:
