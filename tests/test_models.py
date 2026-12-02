@@ -234,6 +234,20 @@ def test_tv_map_reply_pads_string_episode() -> None:
     assert manifest.tracks[0].episode == "01"
 
 
+def test_tv_manifest_rejects_episode_n_placeholders() -> None:
+    with pytest.raises(ValidationError, match="Episode N placeholders"):
+        TvDiscManifest.model_validate(
+            {
+                "kind": "tv_disc",
+                "meta": {"id": "example-anime-s1-d1", "show": "Example Anime", "season": 1},
+                "output": {"season_dir": "Example Anime/Season 1"},
+                "tracks": [
+                    {"slot": 1, "makemkv_title": 0, "episode": "01", "title": "Episode 1"},
+                ],
+            }
+        )
+
+
 def test_tv_manifest_rejects_duplicate_episode_titles() -> None:
     with pytest.raises(ValidationError, match="episode titles must be unique"):
         TvDiscManifest.model_validate(

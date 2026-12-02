@@ -67,6 +67,9 @@ TV episode order (critical — title index ≠ episode number):
   Then set tracks[].makemkv_title to the matching scan index.
 - Each tracks[].title must be the real episode name. Titles must be unique on the disc.
   Do not reuse one name for every track. Do not invent titles from a related series.
+  Do not use placeholders like Episode 1 / Episode 2.
+  Multi-disc TV: continue episode numbers across discs of the same season
+  (Disc 1 = 01–07, Disc 2 = 08–13). Do not restart at 01 on every disc.
   When the scan title is the same on every playlist and you do not know the episode list,
   return action stop with manifest null. Do not guess.
 

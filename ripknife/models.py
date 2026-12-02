@@ -448,6 +448,11 @@ class TvDiscManifest(BaseModel):
                 "episode titles must be unique; "
                 "a repeated title usually means the map invented names"
             )
+        placeholder = re.compile(r"^episode\s*\d+$", re.IGNORECASE)
+        if any(placeholder.fullmatch(title) for title in episode_titles):
+            raise ValueError(
+                "episode titles must be real names, not Episode N placeholders"
+            )
         by_title: dict[int, list[tuple[int, int, int]]] = {}
         for track in self.tracks:
             if track.extract_chapter is None:
