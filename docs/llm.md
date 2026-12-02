@@ -2,7 +2,7 @@
 
 Mapping and the three disc decisions call the OpenRouter HTTP API (`ripknife.llm`, `OPENROUTER_CHAT_URL`). The model has no shell.
 
-Read `.env.example` and `ripknife/llm.py` before changing a model id. The names below match that code. The id for each call comes from the env vars in `.env.example`. A per-call variable wins, then `RIPKNIFE_LLM_MODEL`, then the default named in `.env.example` and `DEFAULT_MODEL` in `ripknife/llm.py`.
+Read `.env.example` and `ripknife/llm.py` before changing a model id. The names below match that code. The id for each call comes from the env vars in `.env.example`. A per-call variable wins, then `RIPKNIFE_LLM_MODEL`, then `DEFAULT_MAP_MODEL` for map / `DEFAULT_MODEL` for the other calls (`deepseek/deepseek-v3.2` map, `deepseek/deepseek-v4.1-flash-1017` elsewhere).
 
 The key is `OPENROUTER_API_KEY` in the gitignored repo `.env` (the value is the key, with no Bearer prefix). systemd loads that file with `EnvironmentFile`. `map_agent` merges `.env` on each map, so a new map can see a key without a unit restart. Do not restart a unit mid-rip. See [agent.md](agent.md) and [scripts/systemd/README.md](../scripts/systemd/README.md).
 

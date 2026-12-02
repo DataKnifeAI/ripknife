@@ -79,7 +79,8 @@ def test_background_run_calls_openrouter_not_agent(
     assert len(captured) == 1
     assert captured[0].get_full_url() == llm.OPENROUTER_CHAT_URL
     sent = json.loads(captured[0].data.decode("utf-8"))
-    assert sent["model"] == llm.DEFAULT_MODEL
+    assert sent["model"] == llm.DEFAULT_MAP_MODEL
+    assert sent["model"] == "deepseek/deepseek-v3.2"
     assert "--force" not in sent["messages"][0]["content"]
     assert not (tmp_path / "staging" / "ready" / "test-disc.yaml").exists()
     agent_log = log_root / "map-test-disc.log"
