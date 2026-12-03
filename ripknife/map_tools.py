@@ -216,6 +216,22 @@ class MapToolSession:
                     "error": "disc is movie-shaped; use lookup_movie, not TVMaze",
                 }
             )
+        if (
+            ctx.feature_duration_sec is not None
+            and ctx.feature_duration_sec >= media_match.MOVIE_FEATURE_MIN_SEC
+            and ctx.feature_title_index is not None
+        ):
+            return ToolOutcome(
+                {
+                    "ok": False,
+                    "error": (
+                        "scan has a theatrical-length feature title; "
+                        "map as kind movie (lookup_movie), not TV episodes"
+                    ),
+                    "feature_title_index": ctx.feature_title_index,
+                    "feature_duration_sec": ctx.feature_duration_sec,
+                }
+            )
         label = ctx.label
         query = str(arguments.get("show_query") or "").strip()
         if not query:

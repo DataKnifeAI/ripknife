@@ -242,6 +242,18 @@ def classify_disc_shape(
     movie_outlier = has_movie_feature_outlier(scan, meta)
     cluster = tv_episode_cluster(scan)
 
+    feature = feature_duration_sec(scan, meta)
+    feat_idx = feature_title_index(scan, feature)
+    # Theatrical feature on a non-season disc wins over short "episode-like"
+    # extras (Turbo BD: ~95m feature + bonus shorts + ~61m pack). TVMaze
+    # otherwise maps those shorts as a same-named series.
+    if (
+        not season_label
+        and feature is not None
+        and feature >= MOVIE_FEATURE_MIN_SEC
+        and feat_idx is not None
+    ):
+        return DiscShape.MOVIE
     if season_label and not movie_outlier:
         return DiscShape.TV
     if movie_outlier and not season_label:
@@ -250,11 +262,10 @@ def classify_disc_shape(
         return DiscShape.TV if cluster else DiscShape.AMBIGUOUS
     if cluster and not movie_outlier:
         return DiscShape.TV
-    feature = feature_duration_sec(scan, meta)
     if (
         feature is not None
         and feature >= MOVIE_FEATURE_MIN_SEC
-        and feature_title_index(scan, feature) is not None
+        and feat_idx is not None
         and not cluster
     ):
         return DiscShape.MOVIE
