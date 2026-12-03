@@ -175,6 +175,41 @@ def test_classify_sub_90m_feature_plus_shorts_is_movie() -> None:
     assert media_match.feature_title_index(data, 5102) == 1
 
 
+def test_classify_season_labelled_long_episodes_stay_tv() -> None:
+    """Three equal ~83m titles with a season label stay TV."""
+    data = {
+        "disc_name": "Example Show",
+        "titles": [
+            {"index": 0, "duration_sec": 5000},
+            {"index": 1, "duration_sec": 4980},
+            {"index": 2, "duration_sec": 5010},
+        ],
+        "identification": {
+            "bluray_title": "Example Show: Season Two - Disc One",
+            "feature_duration_sec": 5010,
+        },
+    }
+    assert media_match.tv_episode_cluster(data) == (0, 1, 2)
+    assert media_match.classify_disc_shape(data) is media_match.DiscShape.TV
+
+
+def test_classify_unlabelled_long_episodes_stay_tv() -> None:
+    """Equal 80m+ titles without a season label are still an episode set."""
+    data = {
+        "disc_name": "Example Show",
+        "titles": [
+            {"index": 0, "duration_sec": 5000},
+            {"index": 1, "duration_sec": 5000},
+            {"index": 2, "duration_sec": 5000},
+        ],
+        "identification": {
+            "bluray_title": "Example Show",
+            "feature_duration_sec": 5000,
+        },
+    }
+    assert media_match.classify_disc_shape(data) is media_match.DiscShape.TV
+
+
 def test_classify_feature_plus_trailer_without_recorded_duration() -> None:
     """A long title plus a trailer is a movie even when identify omitted the field."""
     data = {
