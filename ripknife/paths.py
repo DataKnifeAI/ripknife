@@ -121,6 +121,52 @@ def resolve_path(value: str | Path, base: Path | None = None) -> Path:
     return root / path
 
 
+_PLACEHOLDER_LIBRARY_PREFIX = "/path/to/library"
+
+
+def is_placeholder_library_path(value: str | Path | None) -> bool:
+    """True when ``value`` is the docs placeholder root (not a real share)."""
+    if value is None:
+        return False
+    text = str(value).strip()
+    if not text:
+        return False
+    return text == _PLACEHOLDER_LIBRARY_PREFIX or text.startswith(
+        _PLACEHOLDER_LIBRARY_PREFIX + "/"
+    )
+
+
+def rewrite_placeholder_nas_share(share: str | None) -> str | None:
+    """Map skill/docs ``/path/to/library/...`` paths onto real site roots.
+
+    Leaves non-placeholder shares unchanged. The placeholder leaf selects the
+    bucket: ``Anime/Movies`` (directories beneath it are kept), ``Anime/<Show>``,
+    ``Shows/<Show>``, or ``Movies``.
+    """
+    if share is None or not is_placeholder_library_path(share):
+        return share
+    text = str(share).strip().rstrip("/")
+    suffix = text[len(_PLACEHOLDER_LIBRARY_PREFIX) :].lstrip("/")
+    if not suffix:
+        return str(NAS_SHARE)
+    parts = Path(suffix).parts
+    if parts[:2] == ("Anime", "Movies"):
+        return str(ANIME_NAS.joinpath("Movies", *parts[2:]))
+    if parts and parts[0] == "Anime":
+        if len(parts) == 1:
+            return str(ANIME_NAS)
+        return str(ANIME_NAS.joinpath(*parts[1:]))
+    if parts and parts[0] == "Shows":
+        if len(parts) == 1:
+            return str(SHOWS_NAS)
+        return str(SHOWS_NAS.joinpath(*parts[1:]))
+    if parts and parts[0] == "Movies":
+        if len(parts) == 1:
+            return str(MOVIES_NAS)
+        return str(MOVIES_NAS.joinpath(*parts[1:]))
+    return str(NAS_SHARE)
+
+
 def ensure_tmp_root() -> Path:
     """Create and return TMP_ROOT (install-drive temp; never rely on /tmp tmpfs)."""
     TMP_ROOT.mkdir(parents=True, exist_ok=True)

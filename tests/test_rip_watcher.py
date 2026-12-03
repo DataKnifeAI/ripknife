@@ -50,6 +50,9 @@ def test_already_ripped_movie_detects_existing_output(
             "kind": "movie",
             "meta": {"id": "test-movie", "title": "Test Movie", "minlength": 300},
             "output": {"dir": "Movies", "filename": "Test Movie.mkv"},
+            # Local-only completion: no NAS copy required.
+            "nas": {"movies": True},
+            "post": {"copy_to_nas": False},
             "validation": {"min_duration_sec": 1, "min_size_bytes": 100},
         }
     )

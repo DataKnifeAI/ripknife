@@ -307,22 +307,20 @@ class MapToolSession:
                     "feature_duration_sec": ctx.feature_duration_sec,
                 }
             )
-        nas = (
-            "Anime/Movies library (animated feature)"
-            if hint.animated
-            else "Movies library (live-action)"
-        )
+        from ripknife.nas import nas_share_for
+
+        share = str(nas_share_for(kind="movie", animated=bool(hint.animated)))
         return ToolOutcome(
             {
                 "ok": True,
                 "match": hint.to_dict(),
                 "feature_title_index": ctx.feature_title_index,
                 "feature_duration_sec": ctx.feature_duration_sec,
-                "nas_share_hint": nas,
+                "nas_share_hint": share,
                 "instruction": (
                     f"meta.title / filename stem = {hint.display()}. "
                     f"title_selection fixed at index {ctx.feature_title_index}. "
-                    f"nas.movies true; share → {nas}."
+                    f"nas.movies true; nas.share = {share}."
                 ),
             }
         )

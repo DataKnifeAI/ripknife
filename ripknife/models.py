@@ -331,7 +331,11 @@ _SEASON_DIR = re.compile(r"Season\s+(\d+)\b", re.IGNORECASE)
 
 
 def prepare_manifest_dict(raw: dict) -> dict:
-    """Lift ``kind`` out of ``meta`` when a map reply nests it there."""
+    """Lift ``kind`` out of ``meta`` when a map reply nests it there.
+
+    Also rewrites docs placeholder ``nas.share`` paths (``/path/to/library/...``)
+    onto the real ``RIPKNIFE_*_NAS`` / site.env roots before validation.
+    """
     if not isinstance(raw, dict):
         return raw
     data = dict(raw)
@@ -343,6 +347,13 @@ def prepare_manifest_dict(raw: dict) -> dict:
             meta.pop("kind", None)
             data["meta"] = meta
             data["kind"] = kind
+    nas = data.get("nas")
+    if isinstance(nas, dict) and "share" in nas:
+        from ripknife.paths import rewrite_placeholder_nas_share
+
+        nas = dict(nas)
+        nas["share"] = rewrite_placeholder_nas_share(nas.get("share"))
+        data["nas"] = nas
     return data
 
 

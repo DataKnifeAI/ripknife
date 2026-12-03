@@ -937,15 +937,18 @@ def already_ripped(manifest: TvDiscManifest | MovieManifest) -> bool:
     if isinstance(manifest, MovieManifest):
         rules = manifest.validation
         out = movie_output_path(manifest)
-        if out.is_file() and out.stat().st_size >= rules.min_size_bytes:
-            return True
-        if manifest.nas.movies:
+        local_ok = out.is_file() and out.stat().st_size >= rules.min_size_bytes
+        if manifest.post.copy_to_nas and manifest.nas.movies:
             from ripknife.paths import MOVIES_NAS, resolve_path
 
             nas_base = resolve_path(manifest.nas.share) if manifest.nas.share else MOVIES_NAS
+            if manifest.nas.subdir:
+                nas_base = nas_base / manifest.nas.subdir
             nas_path = nas_base / out.name
+            # Local alone is not complete when NAS copy is required — otherwise a
+            # failed placeholder-path copy would skip forever on re-insert.
             return nas_path.is_file() and nas_path.stat().st_size >= rules.min_size_bytes
-        return False
+        return local_ok
     return tv_disc_outputs_complete(manifest)
 
 

@@ -252,9 +252,44 @@ def rip_movie(
     if out_path.is_file():
         if out_path.stat().st_size >= min_size:
             logger.info("Output already exists and looks valid — skipping rip.")
-            # Still close steps 5/7 and 6/7 so DONE never follows a gap in numbering.
-            log_copy_skipped("local output already complete")
-            log_eject_stage(dev_block, skipped="rip skipped (output exists)")
+            nas_ok = False
+            if manifest.nas.movies and manifest.post.copy_to_nas:
+                base = movies_nas or MOVIES_NAS
+                dest_dir = base / manifest.nas.subdir if manifest.nas.subdir else base
+                dest = dest_dir / out_path.name
+                if dest.is_file() and dest.stat().st_size >= min_size:
+                    log_copy_skipped("NAS output already complete")
+                else:
+                    # Local rip survived a failed NAS copy (e.g. placeholder share).
+                    log_copy_start(out_path.name, dest, numbered=True)
+                    delete_local = resolve_delete_local_after_nas(
+                        manifest.post.delete_local_after_nas
+                    )
+                    nas_ok = copy_movie_to_share(
+                        out_path,
+                        manifest.nas.subdir,
+                        movies_nas=movies_nas,
+                        retries=retry_cfg.nas_retries,
+                        delay_sec=retry_cfg.delay_sec,
+                    )
+                    log_copy_result(nas_ok, out_path.name, dest)
+                    if nas_ok and delete_local:
+                        cleanup = delete_local_after_nas_copy(
+                            out_path,
+                            dest,
+                            dry_run=dry_run,
+                            enabled=True,
+                        )
+                        log_local_cleanup(out_path.name, dest, deleted=cleanup)
+                    if not nas_ok:
+                        raise RuntimeError(f"NAS copy failed for existing local rip: {dest}")
+            else:
+                log_copy_skipped("local output already complete")
+            if manifest.post.eject:
+                ejected = eject_disc(dev_block)
+                log_eject_stage(dev_block, ok=ejected)
+            else:
+                log_eject_stage(dev_block, skipped="post.eject: false")
             return
         logger.info("Removing prior bad rip (%s bytes)", out_path.stat().st_size)
         out_path.unlink()
