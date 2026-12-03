@@ -18,6 +18,12 @@ def test_rewrite_placeholder_anime_movies(monkeypatch: pytest.MonkeyPatch) -> No
         == "/mnt/real/Anime/Movies"
     )
     assert (
+        paths.rewrite_placeholder_nas_share(
+            "/path/to/library/Anime/Movies/Collection"
+        )
+        == "/mnt/real/Anime/Movies/Collection"
+    )
+    assert (
         paths.rewrite_placeholder_nas_share("/path/to/library/Movies")
         == "/mnt/real/Movies"
     )

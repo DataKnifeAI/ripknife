@@ -140,7 +140,8 @@ def rewrite_placeholder_nas_share(share: str | None) -> str | None:
     """Map skill/docs ``/path/to/library/...`` paths onto real site roots.
 
     Leaves non-placeholder shares unchanged. The placeholder leaf selects the
-    bucket: ``Anime/Movies``, ``Anime/<Show>``, ``Shows/<Show>``, or ``Movies``.
+    bucket: ``Anime/Movies`` (directories beneath it are kept), ``Anime/<Show>``,
+    ``Shows/<Show>``, or ``Movies``.
     """
     if share is None or not is_placeholder_library_path(share):
         return share
@@ -149,8 +150,8 @@ def rewrite_placeholder_nas_share(share: str | None) -> str | None:
     if not suffix:
         return str(NAS_SHARE)
     parts = Path(suffix).parts
-    if parts == ("Anime", "Movies") or parts[:2] == ("Anime", "Movies"):
-        return str(ANIME_NAS / "Movies")
+    if parts[:2] == ("Anime", "Movies"):
+        return str(ANIME_NAS.joinpath("Movies", *parts[2:]))
     if parts and parts[0] == "Anime":
         if len(parts) == 1:
             return str(ANIME_NAS)
