@@ -19,7 +19,7 @@ from ripknife import identify, tvmaze
 from ripknife.makemkv import TitleInfo
 from ripknife.title_verify import _MIN_EPISODE_SEC, _tv_episode_cluster_indices
 
-MOVIE_FEATURE_MIN_SEC = 5400  # 90m theatrical floor
+MOVIE_FEATURE_MIN_SEC = 4800  # 80m theatrical floor (matches models movie defaults)
 # Season packaging only — bare "Disc One" / "Vol 2" is multi-disc movie, not TV.
 _SEASON_PACKAGING_RE = re.compile(
     r"\b(?:season|series|cour)\b",
