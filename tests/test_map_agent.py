@@ -607,6 +607,92 @@ def test_series_prefix_strips_season_disc() -> None:
 
 
 
+
+def test_episode_guide_skipped_for_movie_feature(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "the-bad-guys.scan.json"
+    meta = pending / "the-bad-guys.meta.json"
+    payload = {
+        "disc_name": "The Bad Guys",
+        "titles": [
+            {"index": 0, "duration_sec": 330, "name": "x"},
+            {"index": 1, "duration_sec": 6007, "name": "x"},
+            {"index": 2, "duration_sec": 416, "name": "x"},
+        ],
+        "identification": {
+            "bluray_title": "The Bad Guys",
+            "feature_duration_sec": 6007,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text(json.dumps({"id": "the-bad-guys", "disc_name": "The Bad Guys"}), encoding="utf-8")
+    assert map_agent._should_attach_episode_guide(scan, meta) is False
+    assert map_agent._episode_guide_prompt_block(scan, meta) == ""
+
+
+def test_episode_guide_attached_for_season_disc_label(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "show.scan.json"
+    meta = pending / "show.meta.json"
+    scan.write_text(
+        json.dumps(
+            {
+                "disc_name": "Show: Season One - Disc Two",
+                "identification": {"bluray_title": "Show: Season One - Disc Two"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    meta.write_text("{}", encoding="utf-8")
+    calls: list[tuple[str, int]] = []
+
+    def fake_fetch(query: str, season: int, **_k):
+        calls.append((query, season))
+        return [(7, "Ep Seven")]
+
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names", fake_fetch
+    )
+    block = map_agent._episode_guide_prompt_block(scan, meta)
+    assert calls == [("Show", 1)]
+    assert "07. Ep Seven" in block
+
+
+def test_validated_manifest_rejects_tv_skipping_movie_feature() -> None:
+    scan = {
+        "disc_name": "The Bad Guys",
+        "titles": [
+            {"index": 0, "duration_sec": 330},
+            {"index": 1, "duration_sec": 6007},
+        ],
+        "identification": {"feature_duration_sec": 6007},
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "the-bad-guys",
+            "disc_name": "The Bad Guys",
+            "show": "The Bad Guys",
+            "season": 1,
+        },
+        "output": {"season_dir": "The Bad Guys/Season 1"},
+        "nas": {"share": "/mnt/tn-sas/Anime/The Bad Guys"},
+        "tracks": [
+            {"slot": 1, "makemkv_title": 0, "episode": "01", "title": "Extra"},
+        ],
+    }
+    with pytest.raises(ValueError, match="kind movie"):
+        map_agent._validated_manifest(raw, "The Bad Guys", scan)
+
+
 def test_prompt_with_disc_inlines_prior_same_series_yaml(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -815,9 +815,82 @@ def _disc_label_for_guide(scan_json: Path, meta_json: Path) -> str:
     return ""
 
 
+_MOVIE_FEATURE_MIN_SEC = 5400  # 90m — theatrical/feature floor
+_DISC_MARK_RE = re.compile(
+    r"\b(?:season|series|cour|disc|volume|vol\.?)\b",
+    re.IGNORECASE,
+)
+
+
+def _scan_titles(scan_json: Path) -> list[dict[str, Any]]:
+    if not scan_json.is_file():
+        return []
+    try:
+        data = json.loads(scan_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    titles = data.get("titles")
+    return titles if isinstance(titles, list) else []
+
+
+def _feature_duration_sec(scan_json: Path, meta_json: Path) -> int | None:
+    for path in (meta_json, scan_json):
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        ident = data.get("identification")
+        if isinstance(ident, dict):
+            value = ident.get("feature_duration_sec")
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+        value = data.get("feature_duration_sec")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
+
+
+def _has_movie_feature_outlier(scan_json: Path, meta_json: Path) -> bool:
+    """True when one title is a theatrical-length feature and the rest are extras."""
+    feature = _feature_duration_sec(scan_json, meta_json)
+    if feature is None or feature < _MOVIE_FEATURE_MIN_SEC:
+        return False
+    durations = [
+        int(row.get("duration_sec") or 0)
+        for row in _scan_titles(scan_json)
+        if isinstance(row, dict)
+    ]
+    if not durations:
+        return False
+    if not any(abs(dur - feature) <= 60 for dur in durations):
+        return False
+    others = [dur for dur in durations if abs(dur - feature) > 60]
+    if not others:
+        return True
+    return max(others) < max(_MOVIE_FEATURE_MIN_SEC // 2, feature // 2)
+
+
+def _should_attach_episode_guide(scan_json: Path, meta_json: Path) -> bool:
+    """TVMaze titles help season discs; they poison movies that share a TV name."""
+    label = _disc_label_for_guide(scan_json, meta_json)
+    if _DISC_MARK_RE.search(label or ""):
+        return True
+    if _has_movie_feature_outlier(scan_json, meta_json):
+        return False
+    return False
+
+
 def _episode_guide_prompt_block(scan_json: Path, meta_json: Path) -> str:
     from ripknife import tvmaze
 
+    if not _should_attach_episode_guide(scan_json, meta_json):
+        return ""
     label = _disc_label_for_guide(scan_json, meta_json)
     query = tvmaze.show_query_from_disc_name(label)
     if not query:
@@ -825,7 +898,6 @@ def _episode_guide_prompt_block(scan_json: Path, meta_json: Path) -> str:
     season = _season_from_disc_context(scan_json, meta_json) or 1
     episodes = tvmaze.fetch_season_episode_names(query, season)
     return tvmaze.format_episode_guide_block(query, season, episodes)
-
 
 def _prompt_with_disc(disc_id: str, scan_json: Path, ready_yaml: Path) -> str:
     prompt = build_map_prompt(disc_id, scan_json, ready_yaml=ready_yaml)
@@ -913,6 +985,9 @@ def _validated_manifest(
         raise ValueError("manifest id is not a safe slug")
     if isinstance(model, TvDiscManifest):
         if scan_data is not None:
+            movie_err = _tv_map_skips_movie_feature(model, scan_data)
+            if movie_err:
+                raise ValueError(movie_err)
             missing = dominant_episode_titles_missing(model, scan_data)
             if missing:
                 listed = ", ".join(str(idx) for idx in missing)
@@ -936,6 +1011,38 @@ def _validated_manifest(
                 )
     return model
 
+
+def _tv_map_skips_movie_feature(
+    model: TvDiscManifest, scan_data: dict[str, Any]
+) -> str | None:
+    """Reject TV maps that skip a theatrical-length feature title."""
+    if any(track.extract_chapter or track.split for track in model.tracks):
+        return None
+    ident = scan_data.get("identification")
+    feature = ident.get("feature_duration_sec") if isinstance(ident, dict) else None
+    if not isinstance(feature, int) or isinstance(feature, bool):
+        return None
+    if feature < _MOVIE_FEATURE_MIN_SEC:
+        return None
+    titles = scan_data.get("titles")
+    if not isinstance(titles, list):
+        return None
+    feature_indices = [
+        int(row["index"])
+        for row in titles
+        if isinstance(row, dict)
+        and "index" in row
+        and abs(int(row.get("duration_sec") or 0) - feature) <= 60
+    ]
+    if not feature_indices:
+        return None
+    tracked = {track.makemkv_title for track in model.tracks}
+    if any(idx in tracked for idx in feature_indices):
+        return None
+    return (
+        "scan has a movie-length feature title not mapped as an episode; "
+        "use kind movie for theatrical features"
+    )
 
 def _write_ready_manifest(model: MovieManifest | TvDiscManifest) -> Path:
     READY_DIR.mkdir(parents=True, exist_ok=True)
