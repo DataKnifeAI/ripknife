@@ -105,6 +105,32 @@ def test_season_from_disc_id() -> None:
     assert media_match.season_from_disc_id("turbo-2013") is None
 
 
+def test_select_prior_indexes_keeps_latest_same_season() -> None:
+    stems = [
+        "show-s1-d1",
+        "show-s1-d2",
+        "show-season-two-disc-one",
+        "show-s2-d4",
+    ]
+    kept = media_match.select_prior_indexes("show-s2-d5", stems, 2)
+    assert [stems[index] for index in kept] == [
+        "show-season-two-disc-one",
+        "show-s2-d4",
+    ]
+    overflow = [
+        "show-s1-d1",
+        "show-season-two-disc-one",
+        "show-s2-d2",
+        "show-season-two-disc-four",
+    ]
+    overflow_kept = media_match.select_prior_indexes("show-s2-d5", overflow, 2)
+    assert [overflow[index] for index in overflow_kept] == [
+        "show-s2-d2",
+        "show-season-two-disc-four",
+    ]
+    assert media_match.disc_index_from_disc_id("dan-da-dan-season-one-disc-two") == 2
+
+
 def test_classify_turbo_style_feature_plus_shorts(tmp_path: Path) -> None:
     """~95m feature + bonus shorts must be movie, not same-named TV series."""
     scan = _write_scan(

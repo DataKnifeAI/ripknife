@@ -783,6 +783,8 @@ def test_prior_prompt_does_not_continue_other_seasons(
     assert "layout only" in legacy
     assert "episode 01" in legacy
     assert "highest already used" not in legacy
+    assert "may be reused" in legacy
+    assert "do not reuse their episode titles" not in legacy.casefold()
 
 
 def test_prompt_with_disc_tool_loop_defers_priors_to_tool(
@@ -838,6 +840,27 @@ def test_find_similar_series_manifests_does_not_copy(
     assert prior in hits
     assert not (ready / "example-show-s4-d1.yaml").exists()
     assert list(ready.glob("*.yaml")) == []
+
+
+def test_prior_rows_keep_current_season_under_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    for name, title in (
+        ("cr-season-scope-show-s1-d1.yaml", "Home"),
+        ("cr-season-scope-show-s1-d2.yaml", "Away"),
+        ("cr-season-scope-show-s2-d1.yaml", "Start"),
+    ):
+        (done / name).write_text(
+            f"kind: tv_disc\ntracks:\n- title: {title}\n",
+            encoding="utf-8",
+        )
+    rows = map_agent._prior_manifest_rows("cr-season-scope-show-s2-d2", limit=2)
+    stems = [Path(path).stem for path, _body in rows]
+    assert "cr-season-scope-show-s2-d1" in stems
+    assert len(rows) == 2
 
 
 def test_format_map_alert_mentions_recovery_and_similar() -> None:

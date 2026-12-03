@@ -693,41 +693,23 @@ def _prior_manifest_prompt_block(disc_id: str, *, limit: int = 2) -> str:
     OpenRouter has no filesystem; path-only hints are useless. Prefer
     ``staging/done`` over config copies; one file per stem.
     """
-    hits = find_similar_series_manifests(disc_id)
-    if not hits:
+    rows = _prior_manifest_rows(disc_id, limit=limit)
+    if not rows:
         return ""
-    ranked = sorted(
-        hits,
-        key=lambda p: (0 if "staging/done" in p.as_posix() else 1, str(p)),
-    )
-    chosen: list[Path] = []
-    seen: set[str] = set()
-    for path in ranked:
-        stem = path.stem.lower()
-        if stem in seen:
-            continue
-        seen.add(stem)
-        chosen.append(path)
-        if len(chosen) >= limit:
-            break
+    paths = [Path(path) for path, _body in rows]
     chunks: list[str] = [
-        "\n\nPrior same-series manifests (ALREADY RIPPED — do not reuse their "
-        "episode titles on this disc). "
-        + _prior_continuation_note(disc_id, chosen)
+        "\n\nPrior same-series manifests (ALREADY RIPPED — template only, not copied). "
+        + _prior_continuation_note(disc_id, paths)
         + "Match the track/skip pattern when the disc "
-        "layout matches. Use NEW real episode titles for this disc only "
+        "layout matches. Use real episode titles for this disc "
         "(official DVD/Blu-ray order). Never paste Episode N placeholders; "
         "never copy the YAML verbatim:\n"
     ]
-    for path in chosen:
-        try:
-            body = path.read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
-        if not body:
-            continue
-        chunks.append(f"--- {path} ({_prior_role_label(disc_id, path.stem)}) ---\n{body}\n")
-    return "".join(chunks) if len(chunks) > 1 else ""
+    for path, body in rows:
+        chunks.append(
+            f"--- {path} ({_prior_role_label(disc_id, Path(path).stem)}) ---\n{body}\n"
+        )
+    return "".join(chunks)
 
 
 # Keep alias for movie-feature validation (same floor as media_match).
@@ -765,31 +747,39 @@ def _episode_guide_prompt_block(scan_json: Path, meta_json: Path) -> str:
     return tvmaze.format_episode_guide_block(query, season, episodes)
 
 
-def _prior_manifest_rows(disc_id: str, *, limit: int = 2) -> list[tuple[str, str]]:
+def _ranked_prior_paths(disc_id: str) -> list[Path]:
     hits = find_similar_series_manifests(disc_id)
-    if not hits:
-        return []
     ranked = sorted(
         hits,
         key=lambda p: (0 if "staging/done" in p.as_posix() else 1, str(p)),
     )
-    rows: list[tuple[str, str]] = []
+    chosen: list[Path] = []
     seen: set[str] = set()
     for path in ranked:
         stem = path.stem.lower()
         if stem in seen:
             continue
         seen.add(stem)
+        chosen.append(path)
+    return chosen
+
+
+def _prior_manifest_rows(disc_id: str, *, limit: int = 2) -> list[tuple[str, str]]:
+    readable: list[tuple[Path, str]] = []
+    for path in _ranked_prior_paths(disc_id):
         try:
             body = path.read_text(encoding="utf-8").strip()
         except OSError:
             continue
         if not body:
             continue
-        rows.append((str(path), body))
-        if len(rows) >= limit:
-            break
-    return rows
+        readable.append((path, body))
+    keep = media_match.select_prior_indexes(
+        disc_id,
+        [path.stem for path, _body in readable],
+        limit,
+    )
+    return [(str(readable[index][0]), readable[index][1]) for index in keep]
 
 
 def _prompt_with_disc(
@@ -868,14 +858,19 @@ def _prior_continuation_note(disc_id: str, paths: list[Path]) -> str:
         return (
             f"These files are other seasons (layout only). Start season {current} "
             "at episode 01. Do not continue their episode numbers. "
+            "Their episode titles may be reused. "
         )
     if layout and current is not None:
         return (
+            "Do not reuse episode titles from numbering manifests. "
             f"Continue episode numbers after the highest already used in season "
             f"{current} only. Other seasons are layout references, not numbering "
-            "references. "
+            "references; their episode titles may be reused. "
         )
-    return "Continue episode numbers after the highest already used. "
+    return (
+        "Do not reuse episode titles from these numbering manifests. "
+        "Continue episode numbers after the highest already used. "
+    )
 
 
 def _prior_series_episode_titles(disc_id: str) -> set[str]:

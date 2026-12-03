@@ -86,6 +86,48 @@ def test_priors_mark_other_seasons_as_layout() -> None:
     assert out.payload["manifests"][0]["season"] == 1
     assert "episode 01" in out.payload["instruction"]
     assert "highest already used" not in out.payload["instruction"]
+    assert "may be reused" in out.payload["instruction"]
+    assert "Do not reuse their episode titles" not in out.payload["instruction"]
+
+
+def test_priors_keep_same_season_numbering_under_limit() -> None:
+    session = map_tools.MapToolSession(
+        "cr-season-scope-show-s2-d5",
+        Path("missing.scan.json"),
+        Path("missing.meta.json"),
+        load_priors=lambda _disc: [
+            ("cr-season-scope-show-s1-d1.yaml", "title: Home\n"),
+            ("cr-season-scope-show-s1-d2.yaml", "title: Away\n"),
+            ("cr-season-scope-show-s2-d1.yaml", "title: Start\n"),
+            ("cr-season-scope-show-s2-d4.yaml", "title: Later\n"),
+        ],
+    )
+    out = session.run(map_tools.TOOL_PRIORS, {"limit": 2})
+    paths = [item["path"] for item in out.payload["manifests"]]
+    assert paths == [
+        "cr-season-scope-show-s2-d1.yaml",
+        "cr-season-scope-show-s2-d4.yaml",
+    ]
+    assert {item["role"] for item in out.payload["manifests"]} == {"numbering"}
+    assert "episode 01" not in out.payload["instruction"]
+
+
+def test_priors_title_exclusion_is_numbering_only() -> None:
+    session = map_tools.MapToolSession(
+        "cr-season-scope-show-s2-d2",
+        Path("missing.scan.json"),
+        Path("missing.meta.json"),
+        load_priors=lambda _disc: [
+            ("cr-season-scope-show-s1-d1.yaml", "title: Home\n"),
+            ("cr-season-scope-show-s2-d1.yaml", "title: Away\n"),
+        ],
+    )
+    out = session.run(map_tools.TOOL_PRIORS, {"limit": 2})
+    assert {item["role"] for item in out.payload["manifests"]} == {"layout", "numbering"}
+    instruction = out.payload["instruction"]
+    assert "role=numbering" in instruction
+    assert "may be reused" in instruction
+    assert "Do not reuse episode titles from these files" not in instruction
 
 
 def test_lookup_movie_uses_ambiguous_fingerprint(

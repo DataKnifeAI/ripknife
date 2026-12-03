@@ -31,6 +31,12 @@ _DISC_ID_SEASON_RE = re.compile(
     r"(?:-|$)",
     re.IGNORECASE,
 )
+_DISC_ID_DISC_RE = re.compile(
+    r"(?:^|-)"
+    r"(?:d(?P<num>\d+)|disc-(?P<token>\d+|one|two|three|four|five|six|seven|eight|nine|ten))"
+    r"(?:-|$)",
+    re.IGNORECASE,
+)
 _TMDB_ANIMATION_GENRE_ID = 16
 _SEASON_WORD = {
     "one": 1,
@@ -342,6 +348,49 @@ def season_from_disc_id(disc_id: str) -> int | None:
         number = int(token)
         return number if number >= 1 else None
     return _SEASON_WORD.get(token)
+
+
+def disc_index_from_disc_id(disc_id: str) -> int | None:
+    """Parse ``show-s2-d3`` / ``show-season-two-disc-three`` disc index."""
+    match = _DISC_ID_DISC_RE.search(disc_id or "")
+    if not match:
+        return None
+    token = (match.group("num") or match.group("token") or "").casefold()
+    if token.isdigit():
+        number = int(token)
+        return number if number >= 1 else None
+    return _SEASON_WORD.get(token)
+
+
+def select_prior_indexes(disc_id: str, stems: list[str], limit: int) -> list[int]:
+    """Indexes to keep, in input order, without dropping same-season numbering.
+
+    The cap may still drop extra rows. Numbering rows win over layout rows, and
+    when numbering itself exceeds the cap the highest disc indexes stay so a
+    later disc is not told to restart at episode 01.
+    """
+    if limit < 1 or not stems:
+        return []
+    numbering = [
+        index
+        for index, stem in enumerate(stems)
+        if episode_numbering_season(disc_id, stem)
+    ]
+    layout = [index for index in range(len(stems)) if index not in set(numbering)]
+    if len(numbering) > limit:
+        numbering = sorted(
+            numbering,
+            key=lambda index: (
+                disc_index_from_disc_id(stems[index]) is None,
+                -(disc_index_from_disc_id(stems[index]) or 0),
+                -index,
+            ),
+        )[:limit]
+        keep = set(numbering)
+    else:
+        keep = set(numbering)
+        keep.update(layout[: limit - len(numbering)])
+    return [index for index in range(len(stems)) if index in keep]
 
 
 def episode_numbering_season(disc_id: str, other_slug: str) -> bool:

@@ -96,7 +96,8 @@ OPENROUTER_TOOLS: list[dict[str, Any]] = [
             "name": TOOL_PRIORS,
             "description": (
                 "Load prior same-series manifests already ripped. Continue episode "
-                "numbers after the highest used; never reuse those episode titles."
+                "numbers after the highest used in this season. Never reuse episode "
+                "titles from role=numbering manifests; other seasons are layout only."
             ),
             "parameters": {
                 "type": "object",
@@ -333,13 +334,15 @@ class MapToolSession:
         limit = min(4, limit)
         if self.load_priors is None:
             return ToolOutcome({"ok": True, "manifests": [], "count": 0})
-        rows = self.load_priors(self.disc_id)[:limit]
+        # Role first, then cap. Path order would otherwise fill the default
+        # limit with earlier seasons and drop this season's numbering file.
+        candidates = list(self.load_priors(self.disc_id))
         current = media_match.season_from_disc_id(self.disc_id)
-        manifests: list[dict[str, Any]] = []
-        for path, body in rows:
+        annotated: list[dict[str, Any]] = []
+        for path, body in candidates:
             season = media_match.season_from_disc_id(Path(path).stem)
             numbering = media_match.episode_numbering_season(self.disc_id, Path(path).stem)
-            manifests.append(
+            annotated.append(
                 {
                     "path": path,
                     "yaml": body,
@@ -347,23 +350,30 @@ class MapToolSession:
                     "role": "numbering" if numbering else "layout",
                 }
             )
+        keep = media_match.select_prior_indexes(
+            self.disc_id,
+            [Path(str(item["path"])).stem for item in annotated],
+            limit,
+        )
+        manifests = [annotated[index] for index in keep]
         roles = {item["role"] for item in manifests}
         if "layout" in roles and "numbering" not in roles and current is not None:
             instruction = (
                 "These files are other seasons (layout only). "
                 f"Start season {current} at episode 01. Do not continue their "
-                "episode numbers. Do not reuse their episode titles."
+                "episode numbers. Their episode titles may be reused."
             )
         elif "layout" in roles and current is not None:
             instruction = (
-                "Do not reuse episode titles from these files. Continue episode "
-                f"numbers only after the highest already used in season {current}. "
-                "Manifests with role=layout are other seasons — layout references only."
+                "Do not reuse episode titles from role=numbering manifests. "
+                f"Continue episode numbers only after the highest already used "
+                f"in season {current}. Manifests with role=layout are other "
+                "seasons — layout references only; their episode titles may be reused."
             )
         else:
             instruction = (
-                "Do not reuse episode titles from these files. Continue "
-                "episode numbers after the highest already used."
+                "Do not reuse episode titles from these numbering manifests. "
+                "Continue episode numbers after the highest already used."
             )
         return ToolOutcome(
             {
