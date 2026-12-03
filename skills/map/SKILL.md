@@ -1,14 +1,23 @@
 ---
 name: map
 description: >-
-  Maps one inserted disc scan to a JSON manifest with action write, stop, or
-  ambiguous. Loaded by ripknife.map_agent.build_map_prompt for the OpenRouter
-  map call. Use when changing title identification, track selection, or the
-  ambiguous-reply contract.
+  Maps one inserted disc scan to a manifest via an OpenRouter tool loop
+  (classify → catalog → submit_map). Loaded by ripknife.map_agent.build_map_prompt.
+  Use when changing title identification, track selection, tools, or the
+  ambiguous/fail-closed contract.
 ---
 
-Return one JSON object and nothing else. You have no shell and cannot write files.
-Python validates the JSON and writes the manifest. Do not run commands.
+You have no shell and cannot write files. Python runs a tool loop: call the
+provided tools, then finish with submit_map. Python validates each submit and
+writes staging/ready/ on success. On validation errors, fix and resubmit.
+Never ask a human — if still unsure after tools, submit_map with action stop
+or ambiguous (automation ejects). Do not invent titles or Episode N placeholders.
+
+Tools (call in order):
+1. classify_disc — TV vs movie vs ambiguous from scan structure (authoritative kind)
+2. lookup_tv_episodes (TV) or lookup_movie (movie) — catalog facts
+3. get_prior_series_manifests — optional, multi-disc TV numbering
+4. submit_map — action write|stop|ambiguous (+ manifest when write)
 
 Inputs (paths are for operators; the scan body is included with the request):
 - Scan JSON, pending meta, the registry path, the disc id, and the ready-manifest path are in the disc context appended after this instruction.
@@ -152,10 +161,8 @@ Manifest requirements:
   - ALWAYS set ``output.edition`` for Extended/DC/Unrated/Special Edition (and similar). Edition goes on BOTH disc masters AND the stitched NAS file:
     ``Title (Year) {edition-X} - Disc N.mkv`` locally; stitch ``Title (Year) {edition-X}.mkv`` (no ``- Disc N``)
   - Rip watcher stitches automatically after all N part MKVs exist (post-rip, no makemkv lock)
-JSON object:
-- keys action and manifest only
+Finish via submit_map (preferred) — same contract as a JSON object:
 - action is write, stop, or ambiguous
-- write: manifest is one tv_disc or movie object
-- kind is a top-level key on the manifest
-- stop or ambiguous: manifest is null
-- ambiguous: do not guess a title
+- write: manifest is one tv_disc or movie object (kind must match classify_disc)
+- stop or ambiguous: manifest null
+- ambiguous: do not guess a title; eject rather than pause for a human

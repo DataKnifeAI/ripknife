@@ -1,0 +1,262 @@
+"""Tests for map tool session + OpenRouter tool loop."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from ripknife import llm, map_tools, media_match
+
+
+def _scan_movie(tmp_path: Path) -> tuple[Path, Path]:
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "the-bad-guys.scan.json"
+    meta = pending / "the-bad-guys.meta.json"
+    payload = {
+        "disc_name": "The Bad Guys",
+        "titles": [
+            {"index": 0, "duration_sec": 330},
+            {"index": 1, "duration_sec": 6007},
+        ],
+        "identification": {
+            "bluray_title": "The Bad Guys",
+            "feature_duration_sec": 6007,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text(json.dumps({"id": "the-bad-guys"}), encoding="utf-8")
+    return scan, meta
+
+
+def test_session_classify_movie(tmp_path: Path) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    out = session.run(map_tools.TOOL_CLASSIFY, {})
+    assert out.final is None
+    assert out.payload["shape"] == "movie"
+    assert out.payload["required_kind"] == "movie"
+    assert out.payload["feature_title_index"] == 1
+
+
+def test_session_rejects_tv_lookup_on_movie(tmp_path: Path) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    session.run(map_tools.TOOL_CLASSIFY, {})
+    out = session.run(map_tools.TOOL_TV, {"show_query": "The Bad Guys"})
+    assert out.payload["ok"] is False
+    assert "movie-shaped" in out.payload["error"]
+
+
+def test_session_submit_validates_kind(tmp_path: Path) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    session.run(map_tools.TOOL_CLASSIFY, {})
+    out = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": {
+                "kind": "tv_disc",
+                "meta": {"id": "x", "title": "X", "disc_name": "The Bad Guys"},
+                "tracks": [],
+            },
+        },
+    )
+    assert out.final is None
+    assert out.payload["ok"] is False
+    assert "required kind is movie" in out.payload["error"]
+
+
+def test_session_submit_stop(tmp_path: Path) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    out = session.run(
+        map_tools.TOOL_SUBMIT,
+        {"action": "stop", "reason": "unknown"},
+    )
+    assert out.final is not None
+    assert out.final.action == "stop"
+
+
+def test_request_map_with_tools_loop(tmp_path: Path) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    calls = {"n": 0}
+    manifest = {
+        "kind": "movie",
+        "meta": {
+            "id": "the-bad-guys-2022",
+            "title": "The Bad Guys (2022)",
+            "disc_name": "The Bad Guys",
+        },
+        "output": {"dir": "Movies", "filename": "The Bad Guys (2022).mkv"},
+        "title_selection": {"mode": "fixed", "titles": [1]},
+    }
+
+    def open_req(req, timeout=None):
+        calls["n"] += 1
+        body = json.loads(req.data.decode("utf-8"))
+        assert "tools" in body
+        if calls["n"] == 1:
+            payload = {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": map_tools.TOOL_CLASSIFY,
+                                        "arguments": "{}",
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            }
+        else:
+            payload = {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_2",
+                                    "type": "function",
+                                    "function": {
+                                        "name": map_tools.TOOL_SUBMIT,
+                                        "arguments": json.dumps(
+                                            {
+                                                "action": "write",
+                                                "manifest": manifest,
+                                            }
+                                        ),
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            }
+
+        class _Resp:
+            def read(self) -> bytes:
+                return json.dumps(payload).encode("utf-8")
+
+            def __enter__(self) -> _Resp:
+                return self
+
+            def __exit__(self, *_exc: object) -> None:
+                return None
+
+        return _Resp()
+
+    reply = llm.request_map_with_tools(
+        "map this disc",
+        tools=map_tools.OPENROUTER_TOOLS,
+        run_tool=session.run,
+        env={llm.ENV_API_KEY: "test-key"},
+        opener=open_req,
+        max_rounds=4,
+    )
+    assert calls["n"] == 2
+    assert reply.action == "write"
+    assert reply.manifest == manifest
+
+
+def test_request_map_with_tools_validation_retry(tmp_path: Path) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    errors = {"n": 0}
+
+    def validate(manifest: dict) -> None:
+        errors["n"] += 1
+        if errors["n"] == 1:
+            raise ValueError("missing stream_defaults")
+
+    session = map_tools.MapToolSession(
+        "the-bad-guys",
+        scan,
+        meta,
+        validate_manifest=validate,
+    )
+    calls = {"n": 0}
+    good = {
+        "kind": "movie",
+        "meta": {
+            "id": "the-bad-guys-2022",
+            "title": "The Bad Guys (2022)",
+            "disc_name": "The Bad Guys",
+        },
+        "output": {"dir": "Movies", "filename": "The Bad Guys (2022).mkv"},
+    }
+
+    def open_req(req, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            tool = {
+                "id": "c1",
+                "type": "function",
+                "function": {
+                    "name": map_tools.TOOL_SUBMIT,
+                    "arguments": json.dumps(
+                        {
+                            "action": "write",
+                            "manifest": {**good, "kind": "movie"},
+                        }
+                    ),
+                },
+            }
+        else:
+            tool = {
+                "id": "c2",
+                "type": "function",
+                "function": {
+                    "name": map_tools.TOOL_SUBMIT,
+                    "arguments": json.dumps({"action": "write", "manifest": good}),
+                },
+            }
+        payload = {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [tool],
+                    }
+                }
+            ]
+        }
+
+        class _Resp:
+            def read(self) -> bytes:
+                return json.dumps(payload).encode("utf-8")
+
+            def __enter__(self) -> _Resp:
+                return self
+
+            def __exit__(self, *_exc: object) -> None:
+                return None
+
+        return _Resp()
+
+    # Seed movie shape so kind check passes.
+    session.seed_context(
+        media_match.build_media_match_context(scan, meta)
+    )
+    reply = llm.request_map_with_tools(
+        "map",
+        tools=map_tools.OPENROUTER_TOOLS,
+        run_tool=session.run,
+        env={llm.ENV_API_KEY: "k"},
+        opener=open_req,
+        max_rounds=4,
+    )
+    assert errors["n"] == 2
+    assert calls["n"] == 2
+    assert reply.action == "write"

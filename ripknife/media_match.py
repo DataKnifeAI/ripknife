@@ -1,0 +1,487 @@
+"""Deterministic disc shape + catalog lookups for the map tool loop.
+
+Classify from scan structure, then fetch TVMaze (TV) or TMDB/OMDb (movies).
+The LLM calls these via OpenRouter tools; it does not invent catalog facts.
+Ambiguous shape without a strong title fails closed (eject — no user prompt).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.parse
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+from ripknife import identify, tvmaze
+from ripknife.makemkv import TitleInfo
+from ripknife.title_verify import _MIN_EPISODE_SEC, _tv_episode_cluster_indices
+
+MOVIE_FEATURE_MIN_SEC = 5400  # 90m theatrical floor
+_DISC_MARK_RE = re.compile(
+    r"\b(?:season|series|cour|disc|volume|vol\.?)\b",
+    re.IGNORECASE,
+)
+_TMDB_ANIMATION_GENRE_ID = 16
+_SEASON_WORD = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
+_SEASON_LABEL_RE = re.compile(
+    r"(?:season|series|cour)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b",
+    re.IGNORECASE,
+)
+
+
+class DiscShape(str, Enum):
+    TV = "tv"
+    MOVIE = "movie"
+    AMBIGUOUS = "ambiguous"
+
+
+@dataclass(frozen=True)
+class MovieMatchHint:
+    title: str
+    year: int | None = None
+    runtime_min: int | None = None
+    animated: bool = False
+    source: str = ""
+    external_id: str = ""
+
+    def display(self) -> str:
+        if self.year:
+            return f"{self.title} ({self.year})"
+        return self.title
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "title": self.title,
+            "year": self.year,
+            "runtime_min": self.runtime_min,
+            "animated": self.animated,
+            "source": self.source,
+            "external_id": self.external_id,
+            "display": self.display(),
+        }
+
+
+@dataclass
+class MediaMatchContext:
+    shape: DiscShape
+    label: str = ""
+    feature_duration_sec: int | None = None
+    feature_title_index: int | None = None
+    episode_cluster: tuple[int, ...] = ()
+    season: int | None = None
+    tv_episodes: list[tuple[int, str]] = field(default_factory=list)
+    movie_hint: MovieMatchHint | None = None
+    notes: list[str] = field(default_factory=list)
+    fail_closed: bool = False
+    fail_reason: str | None = None
+
+    @property
+    def required_kind(self) -> str | None:
+        if self.shape is DiscShape.TV:
+            return "tv_disc"
+        if self.shape is DiscShape.MOVIE:
+            return "movie"
+        return None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "shape": self.shape.value,
+            "required_kind": self.required_kind,
+            "label": self.label,
+            "feature_duration_sec": self.feature_duration_sec,
+            "feature_title_index": self.feature_title_index,
+            "episode_cluster": list(self.episode_cluster),
+            "season": self.season,
+            "tv_episode_count": len(self.tv_episodes),
+            "movie_hint": self.movie_hint.to_dict() if self.movie_hint else None,
+            "notes": list(self.notes),
+            "fail_closed": self.fail_closed,
+            "fail_reason": self.fail_reason,
+        }
+
+
+def load_scan_dict(scan_json: Path) -> dict[str, Any]:
+    if not scan_json.is_file():
+        return {}
+    try:
+        data = json.loads(scan_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_meta_dict(meta_json: Path | None) -> dict[str, Any]:
+    if meta_json is None or not meta_json.is_file():
+        return {}
+    try:
+        data = json.loads(meta_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def disc_label(scan: dict[str, Any], meta: dict[str, Any] | None = None) -> str:
+    meta = meta or {}
+    ident = scan.get("identification")
+    if isinstance(ident, dict):
+        title = ident.get("bluray_title")
+        if isinstance(title, str) and title.strip():
+            return " ".join(title.split())
+    for blob in (meta, scan):
+        for key in ("bluray_title", "disc_name"):
+            value = blob.get(key)
+            if isinstance(value, str) and value.strip():
+                return " ".join(value.split())
+    return ""
+
+
+def feature_duration_sec(scan: dict[str, Any], meta: dict[str, Any] | None = None) -> int | None:
+    meta = meta or {}
+    for blob in (meta, scan):
+        ident = blob.get("identification")
+        if isinstance(ident, dict):
+            value = ident.get("feature_duration_sec")
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+        value = blob.get("feature_duration_sec")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
+
+
+def title_rows(scan: dict[str, Any]) -> list[dict[str, Any]]:
+    titles = scan.get("titles")
+    return titles if isinstance(titles, list) else []
+
+
+def feature_title_index(scan: dict[str, Any], feature_sec: int | None) -> int | None:
+    if feature_sec is None:
+        return None
+    best: tuple[int, int] | None = None
+    for row in title_rows(scan):
+        if not isinstance(row, dict) or "index" not in row:
+            continue
+        try:
+            idx = int(row["index"])
+            dur = int(row.get("duration_sec") or 0)
+        except (TypeError, ValueError):
+            continue
+        delta = abs(dur - feature_sec)
+        if delta > 60:
+            continue
+        if best is None or delta < best[0]:
+            best = (delta, idx)
+    return best[1] if best else None
+
+
+def has_movie_feature_outlier(scan: dict[str, Any], meta: dict[str, Any] | None = None) -> bool:
+    feature = feature_duration_sec(scan, meta)
+    if feature is None or feature < MOVIE_FEATURE_MIN_SEC:
+        return False
+    durations = [
+        int(row.get("duration_sec") or 0)
+        for row in title_rows(scan)
+        if isinstance(row, dict)
+    ]
+    if not durations:
+        return False
+    if not any(abs(dur - feature) <= 60 for dur in durations):
+        return False
+    others = [dur for dur in durations if abs(dur - feature) > 60]
+    if not others:
+        return True
+    return max(others) < max(MOVIE_FEATURE_MIN_SEC // 2, feature // 2)
+
+
+def tv_episode_cluster(scan: dict[str, Any]) -> tuple[int, ...]:
+    titles: dict[int, TitleInfo] = {}
+    for row in title_rows(scan):
+        if not isinstance(row, dict) or "index" not in row:
+            continue
+        try:
+            idx = int(row["index"])
+            dur = int(row.get("duration_sec") or 0)
+        except (TypeError, ValueError):
+            continue
+        titles[idx] = TitleInfo(
+            index=idx,
+            name=str(row.get("name") or ""),
+            duration=str(row.get("duration") or ""),
+            duration_sec=dur,
+            size_bytes=int(row.get("size_bytes") or 0),
+        )
+    cluster = _tv_episode_cluster_indices(titles, min_episode_sec=_MIN_EPISODE_SEC)
+    if cluster:
+        durs = [titles[i].duration_sec for i in cluster]
+        if min(durs) >= MOVIE_FEATURE_MIN_SEC:
+            return ()
+    return tuple(sorted(cluster))
+
+
+def classify_disc_shape(
+    scan: dict[str, Any],
+    meta: dict[str, Any] | None = None,
+) -> DiscShape:
+    meta = meta or {}
+    label = disc_label(scan, meta)
+    season_label = bool(_DISC_MARK_RE.search(label))
+    movie_outlier = has_movie_feature_outlier(scan, meta)
+    cluster = tv_episode_cluster(scan)
+
+    if season_label and not movie_outlier:
+        return DiscShape.TV
+    if movie_outlier and not season_label:
+        return DiscShape.MOVIE
+    if season_label and movie_outlier:
+        return DiscShape.TV if cluster else DiscShape.AMBIGUOUS
+    if cluster and not movie_outlier:
+        return DiscShape.TV
+    feature = feature_duration_sec(scan, meta)
+    if (
+        feature is not None
+        and feature >= MOVIE_FEATURE_MIN_SEC
+        and feature_title_index(scan, feature) is not None
+        and not cluster
+    ):
+        return DiscShape.MOVIE
+    return DiscShape.AMBIGUOUS
+
+
+def season_from_label(label: str) -> int | None:
+    match = _SEASON_LABEL_RE.search(label or "")
+    if not match:
+        return None
+    token = match.group(1).casefold()
+    if token.isdigit():
+        number = int(token)
+        return number if number >= 1 else None
+    return _SEASON_WORD.get(token)
+
+
+def fetch_movie_hint(
+    title_query: str,
+    *,
+    feature_duration_sec: int | None = None,
+) -> MovieMatchHint | None:
+    query = " ".join((title_query or "").split())
+    if not query or identify.is_generic_disc_name(query):
+        return None
+    omdb = identify.lookup_omdb_by_title_hint(
+        query,
+        duration_sec=feature_duration_sec,
+        limit=5,
+    )
+    tmdb = _lookup_tmdb_by_title(query, feature_duration_sec=feature_duration_sec)
+    ranked = _rank_movie_hints(omdb, tmdb, feature_duration_sec=feature_duration_sec)
+    return ranked[0] if ranked else None
+
+
+def build_media_match_context(
+    scan_json: Path,
+    meta_json: Path | None = None,
+) -> MediaMatchContext:
+    scan = load_scan_dict(scan_json)
+    if meta_json is None:
+        meta_json = scan_json.with_name(
+            scan_json.name.replace(".scan.json", ".meta.json")
+        )
+    meta = load_meta_dict(meta_json)
+
+    label = disc_label(scan, meta)
+    feature = feature_duration_sec(scan, meta)
+    shape = classify_disc_shape(scan, meta)
+    cluster = tv_episode_cluster(scan)
+    feat_idx = feature_title_index(scan, feature)
+    notes: list[str] = [f"shape={shape.value}"]
+
+    ident = scan.get("identification") if isinstance(scan.get("identification"), dict) else {}
+    fingerprint = ident.get("fingerprint_title") if isinstance(ident, dict) else None
+    bluray = ident.get("bluray_title") if isinstance(ident, dict) else None
+
+    ctx = MediaMatchContext(
+        shape=shape,
+        label=label,
+        feature_duration_sec=feature,
+        feature_title_index=feat_idx,
+        episode_cluster=cluster,
+        notes=notes,
+    )
+
+    if shape is DiscShape.AMBIGUOUS:
+        strong = bool(
+            (isinstance(fingerprint, str) and fingerprint.strip())
+            or (
+                isinstance(bluray, str)
+                and bluray.strip()
+                and not identify.is_generic_disc_name(bluray)
+            )
+        )
+        if not strong:
+            ctx.fail_closed = True
+            ctx.fail_reason = (
+                "cannot classify disc as TV season vs movie feature from scan "
+                "structure; refusing to guess (eject)"
+            )
+            notes.append("fail_closed")
+            return ctx
+        notes.append("ambiguous_but_strong_title_hint")
+
+    if shape is DiscShape.TV:
+        season = season_from_label(label) or 1
+        ctx.season = season
+        query = tvmaze.show_query_from_disc_name(label) or label
+        if query:
+            episodes = tvmaze.fetch_season_episode_names(query, season)
+            ctx.tv_episodes = episodes
+            notes.append(f"tvmaze_episodes={len(episodes)}")
+        return ctx
+
+    if shape is DiscShape.MOVIE:
+        query = tvmaze.show_query_from_disc_name(label) or label
+        hint = fetch_movie_hint(query, feature_duration_sec=feature)
+        if hint is None and isinstance(fingerprint, str) and fingerprint.strip():
+            hint = MovieMatchHint(title=fingerprint.strip(), source="fingerprint")
+        if hint is None and isinstance(bluray, str) and bluray.strip():
+            cleaned = " ".join(bluray.split()).replace(":", " -")
+            hint = MovieMatchHint(title=cleaned, source="bdmt")
+        ctx.movie_hint = hint
+        if hint:
+            notes.append(f"movie_hint={hint.display()} animated={hint.animated}")
+        return ctx
+
+    return ctx
+
+
+def _rank_movie_hints(
+    omdb: list[identify.MovieCandidate],
+    tmdb: list[MovieMatchHint],
+    *,
+    feature_duration_sec: int | None,
+) -> list[MovieMatchHint]:
+    hints: list[MovieMatchHint] = []
+    for c in omdb:
+        hints.append(
+            MovieMatchHint(
+                title=c.title,
+                year=c.year,
+                runtime_min=c.runtime_min,
+                animated=_omdb_is_animated(c.external_id),
+                source=c.source or "omdb",
+                external_id=c.external_id,
+            )
+        )
+    hints.extend(tmdb)
+    if not hints:
+        return []
+
+    def score(h: MovieMatchHint) -> tuple[int, int, int]:
+        runtime_score = 0
+        if feature_duration_sec is not None and h.runtime_min is not None:
+            delta = abs(h.runtime_min * 60 - feature_duration_sec)
+            runtime_score = max(0, 1000 - delta)
+        year_score = 1 if h.year else 0
+        return (runtime_score, year_score, 1 if h.animated else 0)
+
+    hints.sort(key=score, reverse=True)
+    seen: set[str] = set()
+    out: list[MovieMatchHint] = []
+    for h in hints:
+        key = h.display().casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(h)
+    return out
+
+
+def _omdb_is_animated(imdb_id: str) -> bool:
+    key = identify.OMDB_API_KEY
+    if not key or not imdb_id:
+        return False
+    params = urllib.parse.urlencode({"apikey": key, "i": imdb_id})
+    data = identify._http_get_json(f"https://www.omdbapi.com/?{params}")
+    if not isinstance(data, dict) or data.get("Response") == "False":
+        return False
+    genre = str(data.get("Genre") or "")
+    return "animation" in genre.casefold()
+
+
+def _lookup_tmdb_by_title(
+    title_query: str,
+    *,
+    feature_duration_sec: int | None = None,
+    limit: int = 5,
+) -> list[MovieMatchHint]:
+    key = identify.TMDB_API_KEY
+    if not key or not title_query.strip():
+        return []
+    params = urllib.parse.urlencode(
+        {
+            "api_key": key,
+            "query": title_query.strip(),
+            "include_adult": "false",
+            "page": 1,
+        }
+    )
+    data = identify._http_get_json(
+        f"https://api.themoviedb.org/3/search/movie?{params}"
+    )
+    if not isinstance(data, dict):
+        return []
+    out: list[MovieMatchHint] = []
+    for row in (data.get("results") or [])[: limit * 2]:
+        title = (row.get("title") or row.get("original_title") or "").strip()
+        if not title:
+            continue
+        year = None
+        date = row.get("release_date") or ""
+        if len(date) >= 4 and date[:4].isdigit():
+            year = int(date[:4])
+        movie_id = row.get("id")
+        runtime_min = None
+        animated = _TMDB_ANIMATION_GENRE_ID in (row.get("genre_ids") or [])
+        if movie_id is not None and feature_duration_sec is not None:
+            detail = identify._http_get_json(
+                f"https://api.themoviedb.org/3/movie/{movie_id}?"
+                + urllib.parse.urlencode({"api_key": key})
+            )
+            if isinstance(detail, dict):
+                rt = detail.get("runtime")
+                if isinstance(rt, int) and not isinstance(rt, bool) and rt > 0:
+                    runtime_min = rt
+                genres = detail.get("genres") or []
+                if any(
+                    isinstance(g, dict) and g.get("id") == _TMDB_ANIMATION_GENRE_ID
+                    for g in genres
+                ):
+                    animated = True
+            if runtime_min is not None:
+                if abs(runtime_min * 60 - feature_duration_sec) > identify.DEFAULT_RUNTIME_TOLERANCE_SEC:
+                    continue
+        out.append(
+            MovieMatchHint(
+                title=title,
+                year=year,
+                runtime_min=runtime_min,
+                animated=animated,
+                source="tmdb",
+                external_id=str(movie_id or ""),
+            )
+        )
+        if len(out) >= limit:
+            break
+    return out

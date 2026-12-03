@@ -1,0 +1,78 @@
+"""Tests for deterministic disc shape + media match helpers."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ripknife import media_match
+
+
+def _write_scan(path: Path, payload: dict) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_classify_movie_feature_outlier(tmp_path: Path) -> None:
+    scan = _write_scan(
+        tmp_path / "bad-guys.scan.json",
+        {
+            "disc_name": "The Bad Guys",
+            "titles": [
+                {"index": 0, "duration_sec": 330},
+                {"index": 1, "duration_sec": 6007},
+                {"index": 2, "duration_sec": 416},
+            ],
+            "identification": {
+                "bluray_title": "The Bad Guys",
+                "feature_duration_sec": 6007,
+            },
+        },
+    )
+    data = media_match.load_scan_dict(scan)
+    assert media_match.classify_disc_shape(data) is media_match.DiscShape.MOVIE
+    assert media_match.feature_title_index(data, 6007) == 1
+
+
+def test_classify_tv_season_label(tmp_path: Path) -> None:
+    scan = _write_scan(
+        tmp_path / "show.scan.json",
+        {
+            "disc_name": "Show",
+            "titles": [
+                {"index": 0, "duration_sec": 1420},
+                {"index": 1, "duration_sec": 1410},
+                {"index": 2, "duration_sec": 1435},
+            ],
+            "identification": {
+                "bluray_title": "Show: Season One - Disc Two",
+            },
+        },
+    )
+    assert (
+        media_match.classify_disc_shape(media_match.load_scan_dict(scan))
+        is media_match.DiscShape.TV
+    )
+
+
+def test_fail_closed_ambiguous_without_title(tmp_path: Path) -> None:
+    scan = _write_scan(
+        tmp_path / "bdrom.scan.json",
+        {
+            "disc_name": "BDROM",
+            "titles": [
+                {"index": 0, "duration_sec": 600},
+                {"index": 1, "duration_sec": 900},
+            ],
+            "identification": {"is_generic_label": True},
+        },
+    )
+    ctx = media_match.build_media_match_context(scan)
+    assert ctx.shape is media_match.DiscShape.AMBIGUOUS
+    assert ctx.fail_closed is True
+
+
+def test_season_from_label_words() -> None:
+    assert media_match.season_from_label("DAN DA DAN: Season One - Disc Two") == 1
+    assert media_match.season_from_label("Show Season 3 Disc 1") == 3

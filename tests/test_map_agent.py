@@ -31,6 +31,20 @@ def test_agent_output_log_path_uses_disc_id() -> None:
     )
 
 
+def _movie_shaped_scan() -> dict:
+    return {
+        "disc_name": "TEST",
+        "titles": [
+            {"index": 0, "duration_sec": 200},
+            {"index": 1, "duration_sec": 6000},
+        ],
+        "identification": {
+            "bluray_title": "Test Film",
+            "feature_duration_sec": 6000,
+        },
+    }
+
+
 def test_background_run_calls_openrouter_not_agent(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -40,7 +54,7 @@ def test_background_run_calls_openrouter_not_agent(
     log_root = _patch_map_paths(monkeypatch, tmp_path)
     scan_json = tmp_path / "staging" / "pending" / "test-disc.scan.json"
     scan_json.parent.mkdir(parents=True)
-    scan_json.write_text('{"disc_name": "TEST", "titles": []}', encoding="utf-8")
+    scan_json.write_text(json.dumps(_movie_shaped_scan()), encoding="utf-8")
 
     def boom(*args, **kwargs):
         raise AssertionError(f"subprocess started: {args!r} {kwargs!r}")
@@ -65,7 +79,7 @@ def test_background_run_calls_openrouter_not_agent(
             def __exit__(self, *_exc: object) -> None:
                 return None
 
-        assert timeout == llm.MAP_HTTP_TIMEOUT_SEC
+        assert timeout == llm.MAP_TOOL_ROUND_TIMEOUT_SEC
         return _Resp()
 
     rc = map_agent.run_map_agent(
@@ -76,12 +90,14 @@ def test_background_run_calls_openrouter_not_agent(
         opener=opener,
     )
     assert rc == 1
-    assert len(captured) == 1
+    assert len(captured) >= 1
     assert captured[0].get_full_url() == llm.OPENROUTER_CHAT_URL
     sent = json.loads(captured[0].data.decode("utf-8"))
     assert sent["model"] == llm.DEFAULT_MAP_MODEL
     assert sent["model"] == "deepseek/deepseek-v3.2"
+    assert "tools" in sent
     assert "--force" not in sent["messages"][0]["content"]
+    assert "classify_disc" in sent["messages"][0]["content"]
     assert not (tmp_path / "staging" / "ready" / "test-disc.yaml").exists()
     agent_log = log_root / "map-test-disc.log"
     assert "action=stop" in agent_log.read_text(encoding="utf-8")
@@ -431,7 +447,7 @@ def test_map_reads_openrouter_key_from_dotenv(
     (tmp_path / ".env").write_text("OPENROUTER_API_KEY=test-openrouter-key\n", encoding="utf-8")
     scan_json = tmp_path / "staging" / "pending" / "test-disc.scan.json"
     scan_json.parent.mkdir(parents=True)
-    scan_json.write_text('{"disc_name": "TEST", "titles": []}', encoding="utf-8")
+    scan_json.write_text(json.dumps(_movie_shaped_scan()), encoding="utf-8")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     captured: list[object] = []
 
@@ -693,7 +709,7 @@ def test_validated_manifest_rejects_tv_skipping_movie_feature() -> None:
         map_agent._validated_manifest(raw, "The Bad Guys", scan)
 
 
-def test_prompt_with_disc_inlines_prior_same_series_yaml(
+def test_prompt_with_disc_tool_loop_defers_priors_to_tool(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _patch_map_paths(monkeypatch, tmp_path)
@@ -711,11 +727,19 @@ def test_prompt_with_disc_inlines_prior_same_series_yaml(
     scan.write_text('{"disc_name": "DAN DA DAN: Season One - Disc Two"}', encoding="utf-8")
     ready = tmp_path / "staging" / "ready" / "dan-da-dan-season-one-disc-two.yaml"
     prompt = map_agent._prompt_with_disc(
-        "dan-da-dan-season-one-disc-two", scan, ready
+        "dan-da-dan-season-one-disc-two", scan, ready, tool_loop=True
     )
-    assert "Prior same-series manifests" in prompt
-    assert "A Dangerous Woman Arrives" in prompt
-    assert str(prior) in prompt
+    assert "get_prior_series_manifests" in prompt
+    assert "A Dangerous Woman Arrives" not in prompt
+    rows = map_agent._prior_manifest_rows("dan-da-dan-season-one-disc-two")
+    assert rows
+    assert "A Dangerous Woman Arrives" in rows[0][1]
+    legacy = map_agent._prompt_with_disc(
+        "dan-da-dan-season-one-disc-two", scan, ready, tool_loop=False
+    )
+    assert "Prior same-series manifests" in legacy
+    assert "A Dangerous Woman Arrives" in legacy
+    assert str(prior) in legacy
 
 
 def test_find_similar_series_manifests_does_not_copy(

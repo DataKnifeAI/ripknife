@@ -43,6 +43,9 @@ HTTP_TIMEOUT_SEC = 20
 MAP_HTTP_TIMEOUT_SEC = 120
 MAP_MAX_TOKENS = 2048
 MAP_ACTIONS = ("write", "stop", "ambiguous")
+# Tool-calling map loop: classify → catalog → submit (with validation retries).
+MAP_TOOL_MAX_ROUNDS = 8
+MAP_TOOL_ROUND_TIMEOUT_SEC = 90
 # OpenRouter 429: cool down and retry before the map call fails the insert.
 # attempts = initial try + retries (4 → up to 3 sleeps).
 MAP_RATE_LIMIT_ATTEMPTS = 4
@@ -265,7 +268,7 @@ def request_map(
     timeout: float = MAP_HTTP_TIMEOUT_SEC,
     sleeper: Sleeper | None = None,
 ) -> MapReply:
-    """Ask for one manifest JSON object. Missing key does not call out."""
+    """One-shot map JSON (no tools). Prefer ``request_map_with_tools`` for mapping."""
     key = _api_key(env)
     if not key:
         return MapReply(STOP, None, "auth")
@@ -292,6 +295,189 @@ def request_map(
     if result.payload is None:
         return MapReply(STOP, None, result.failure or "transport")
     return _parse_map(_message_text(result.payload))
+
+
+ToolRunner = Callable[[str, dict[str, Any]], Any]
+
+
+def request_map_with_tools(
+    prompt: str,
+    *,
+    tools: list[dict[str, Any]],
+    run_tool: ToolRunner,
+    env: Mapping[str, str] | None = None,
+    opener: Opener | None = None,
+    timeout: float = MAP_TOOL_ROUND_TIMEOUT_SEC,
+    max_rounds: int = MAP_TOOL_MAX_ROUNDS,
+    sleeper: Sleeper | None = None,
+    on_round: Callable[[int, str], None] | None = None,
+) -> MapReply:
+    """Map via an OpenRouter tool loop. ``run_tool`` returns a ToolOutcome-like
+    object (``.payload`` dict, optional ``.final`` MapReply) or a plain dict.
+    """
+    key = _api_key(env)
+    if not key:
+        return MapReply(STOP, None, "auth")
+    if not tools:
+        return request_map(
+            prompt, env=env, opener=opener, timeout=timeout, sleeper=sleeper
+        )
+
+    messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+    model = resolve_model(env, call="map")
+    rounds = max(1, max_rounds)
+
+    for round_i in range(rounds):
+        if on_round is not None:
+            on_round(round_i + 1, "request")
+        body: dict[str, Any] = {
+            "model": model,
+            "temperature": 0,
+            "max_tokens": MAP_MAX_TOKENS,
+            "reasoning": {"effort": "none"},
+            "tools": tools,
+            "tool_choice": "auto",
+            "messages": messages,
+        }
+        result = _post(
+            body,
+            api_key=key,
+            opener=opener,
+            timeout=timeout,
+            rate_limit_attempts=MAP_RATE_LIMIT_ATTEMPTS,
+            rate_limit_cooldown_sec=MAP_RATE_LIMIT_COOLDOWN_SEC,
+            sleeper=sleeper,
+        )
+        if result.payload is None:
+            return MapReply(STOP, None, result.failure or "transport")
+
+        message = _assistant_message(result.payload)
+        if message is None:
+            return MapReply(STOP, None, "invalid")
+
+        tool_calls = _tool_calls(message)
+        # Persist the assistant turn (including tool_calls) for the next round.
+        messages.append(_assistant_message_for_history(message))
+
+        if not tool_calls:
+            # Model returned plain content — accept final JSON if valid.
+            text = _content_text(message.get("content"))
+            if on_round is not None:
+                on_round(round_i + 1, "content_fallback")
+            parsed = _parse_map(text)
+            if parsed.failure is None:
+                return parsed
+            # Nudge once more only if rounds remain.
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Use the submit_map tool to finish. "
+                        "Do not return bare JSON in content."
+                    ),
+                }
+            )
+            continue
+
+        if on_round is not None:
+            names = ",".join(
+                str((tc.get("function") or {}).get("name") or "?") for tc in tool_calls
+            )
+            on_round(round_i + 1, f"tools:{names}")
+
+        for call in tool_calls:
+            call_id = str(call.get("id") or "")
+            fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+            name = str(fn.get("name") or "")
+            args = _tool_arguments(fn.get("arguments"))
+            outcome = run_tool(name, args)
+            payload, final = _unpack_tool_outcome(outcome)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": name,
+                    "content": json.dumps(payload, ensure_ascii=False),
+                }
+            )
+            if final is not None:
+                return final
+
+    return MapReply(STOP, None, "max_rounds")
+
+
+def _unpack_tool_outcome(outcome: Any) -> tuple[dict[str, Any], MapReply | None]:
+    if outcome is None:
+        return {"ok": False, "error": "empty tool result"}, None
+    final = getattr(outcome, "final", None)
+    if isinstance(final, MapReply):
+        payload = getattr(outcome, "payload", None)
+        if isinstance(payload, dict):
+            return payload, final
+        return {"ok": True}, final
+    if isinstance(outcome, dict):
+        return outcome, None
+    payload = getattr(outcome, "payload", None)
+    if isinstance(payload, dict):
+        return payload, None
+    return {"ok": True, "result": str(outcome)}, None
+
+
+def _assistant_message(payload: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        message = payload["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    return message if isinstance(message, dict) else None
+
+
+def _assistant_message_for_history(message: dict[str, Any]) -> dict[str, Any]:
+    """Copy fields OpenRouter expects when echoing an assistant tool-call turn."""
+    out: dict[str, Any] = {"role": "assistant"}
+    content = message.get("content")
+    if content is None:
+        out["content"] = None
+    elif isinstance(content, str):
+        out["content"] = content
+    else:
+        out["content"] = _content_text(content)
+    tool_calls = message.get("tool_calls")
+    if isinstance(tool_calls, list) and tool_calls:
+        out["tool_calls"] = tool_calls
+    return out
+
+
+def _tool_calls(message: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = message.get("tool_calls")
+    if not isinstance(raw, list):
+        return []
+    return [row for row in raw if isinstance(row, dict)]
+
+
+def _tool_arguments(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") == "text":
+                parts.append(str(item.get("text") or ""))
+        return "".join(parts)
+    return ""
 
 
 def _decide(
