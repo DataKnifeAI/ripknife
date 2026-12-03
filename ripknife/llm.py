@@ -360,14 +360,31 @@ def request_map_with_tools(
         messages.append(_assistant_message_for_history(message))
 
         if not tool_calls:
-            # Model returned plain content — accept final JSON if valid.
+            # Plain content: route through submit_map so kind/shape/validation run.
             text = _content_text(message.get("content"))
             if on_round is not None:
                 on_round(round_i + 1, "content_fallback")
             parsed = _parse_map(text)
             if parsed.failure is None:
-                return parsed
-            # Nudge once more only if rounds remain.
+                submit_args: dict[str, Any] = {"action": parsed.action}
+                if parsed.action == "write" and isinstance(parsed.manifest, dict):
+                    submit_args["manifest"] = parsed.manifest
+                outcome = run_tool("submit_map", submit_args)
+                payload, final = _unpack_tool_outcome(outcome)
+                if final is not None:
+                    return final
+                err = payload.get("error") if isinstance(payload, dict) else None
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "submit_map rejected bare content"
+                            + (f": {err}" if err else "")
+                            + ". Fix and call submit_map (do not return bare JSON)."
+                        ),
+                    }
+                )
+                continue
             messages.append(
                 {
                     "role": "user",

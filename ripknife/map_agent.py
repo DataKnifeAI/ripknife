@@ -754,7 +754,12 @@ def _episode_guide_prompt_block(scan_json: Path, meta_json: Path) -> str:
     query = tvmaze.show_query_from_disc_name(label)
     if not query:
         return ""
-    season = media_match.season_from_label(label) or 1
+    disc_id = scan_json.name.replace(".scan.json", "")
+    season = (
+        media_match.season_from_label(label)
+        or media_match.season_from_disc_id(disc_id)
+        or 1
+    )
     episodes = tvmaze.fetch_season_episode_names(query, season)
     return tvmaze.format_episode_guide_block(query, season, episodes)
 
@@ -910,8 +915,14 @@ def _validated_manifest(
 def _tv_map_skips_movie_feature(
     model: TvDiscManifest, scan_data: dict[str, Any]
 ) -> str | None:
-    """Reject TV maps that skip a theatrical-length feature title."""
+    """Reject TV maps that skip a theatrical-length feature title.
+
+    When an episode-length cluster exists, a long title is the play-all — skipping
+    it is correct. Only reject when the disc looks like a movie feature + extras.
+    """
     if any(track.extract_chapter or track.split for track in model.tracks):
+        return None
+    if media_match.tv_episode_cluster(scan_data):
         return None
     ident = scan_data.get("identification")
     feature = ident.get("feature_duration_sec") if isinstance(ident, dict) else None

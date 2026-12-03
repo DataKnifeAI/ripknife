@@ -10,6 +10,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ripknife.identify import is_generic_disc_name
 from ripknife.paths import DEFAULT_DEVICE
 
 
@@ -423,9 +424,15 @@ class TvDiscManifest(BaseModel):
                     if parsed is not None:
                         data["meta"]["season"] = parsed
         # Map replies often omit output.season_dir; fill from show + season.
+        # json_object replies commonly send season as "1" — coerce before fill.
         meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
         show = meta.get("show")
         season = meta.get("season")
+        if isinstance(season, str) and season.strip().isdigit():
+            season = int(season.strip())
+            meta = dict(meta)
+            meta["season"] = season
+            data["meta"] = meta
         output = data.get("output")
         output = dict(output) if isinstance(output, dict) else {}
         if (
@@ -434,6 +441,7 @@ class TvDiscManifest(BaseModel):
             and show.strip()
             and isinstance(season, int)
             and not isinstance(season, bool)
+            and season >= 1
         ):
             output["season_dir"] = f"{show.strip()}/Season {season}"
             data["output"] = output
@@ -514,7 +522,11 @@ class MovieManifest(BaseModel):
         title = meta.get("title")
         if not (isinstance(title, str) and title.strip()):
             disc_name = meta.get("disc_name")
-            if isinstance(disc_name, str) and disc_name.strip():
+            if (
+                isinstance(disc_name, str)
+                and disc_name.strip()
+                and not is_generic_disc_name(disc_name)
+            ):
                 # Collapse bdmt newlines; strip colon for Plex-safe titles.
                 cleaned = " ".join(disc_name.split())
                 meta["title"] = cleaned.replace(":", " -")

@@ -124,6 +124,37 @@ def test_tv_map_reply_fills_season_dir_from_show() -> None:
     assert manifest.output.season_dir == "Example Anime/Season 1"
 
 
+def test_tv_map_reply_fills_season_dir_from_string_season() -> None:
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {
+                "id": "example-anime-s1-d1",
+                "show": "Example Anime",
+                "season": "1",
+            },
+            "output": {},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 0, "episode": "01", "title": "Start"},
+            ],
+        }
+    )
+    assert manifest.meta.season == 1
+    assert manifest.output.season_dir == "Example Anime/Season 1"
+
+
+def test_movie_map_reply_skips_generic_disc_name_as_title() -> None:
+    with pytest.raises(ValidationError):
+        MovieManifest.model_validate(
+            {
+                "kind": "movie",
+                "meta": {"id": "unknown", "disc_name": "DVD_VIDEO"},
+                "output": {"dir": "Movies"},
+                "title_selection": {"mode": "fixed", "title": 0},
+            }
+        )
+
+
 def test_tv_track_requires_episode_and_title() -> None:
     with pytest.raises(ValidationError, match="episode and title"):
         TvTrack.model_validate({"slot": 1, "makemkv_title": 1})

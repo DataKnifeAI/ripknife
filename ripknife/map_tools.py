@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ripknife import media_match, tvmaze
-from ripknife.llm import MAP_ACTIONS, MapReply, STOP
+from ripknife.llm import MAP_ACTIONS, MapReply
 
 ManifestValidator = Callable[[dict[str, Any]], None]
 PriorManifestLoader = Callable[[str], list[tuple[str, str]]]
@@ -239,8 +239,15 @@ class MapToolSession:
         season_raw = arguments.get("season")
         if isinstance(season_raw, int) and not isinstance(season_raw, bool) and season_raw >= 1:
             season = season_raw
+        elif isinstance(season_raw, str) and season_raw.strip().isdigit():
+            season = int(season_raw.strip())
         else:
-            season = ctx.season or media_match.season_from_label(label) or 1
+            season = (
+                ctx.season
+                or media_match.season_from_label(label)
+                or media_match.season_from_disc_id(self.disc_id)
+                or 1
+            )
         episodes = tvmaze.fetch_season_episode_names(query, season)
         ctx.tv_episodes = episodes
         ctx.season = season

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
 from ripknife import llm, map_tools, media_match
 
 
@@ -168,6 +169,62 @@ def test_request_map_with_tools_loop(tmp_path: Path) -> None:
     assert calls["n"] == 2
     assert reply.action == "write"
     assert reply.manifest == manifest
+
+
+def test_content_fallback_runs_submit_validation(tmp_path: Path) -> None:
+    """Bare JSON write must not bypass kind/shape checks."""
+    scan, meta = _scan_movie(tmp_path)
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    session.seed_context(media_match.build_media_match_context(scan, meta))
+    calls = {"n": 0}
+
+    def open_req(req, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # Wrong kind as bare content — submit_map must reject.
+            content = json.dumps(
+                {
+                    "action": "write",
+                    "manifest": {
+                        "kind": "tv_disc",
+                        "meta": {
+                            "id": "x",
+                            "title": "X",
+                            "disc_name": "The Bad Guys",
+                            "show": "X",
+                            "season": 1,
+                        },
+                        "output": {"season_dir": "X/Season 1"},
+                        "tracks": [],
+                    },
+                }
+            )
+        else:
+            content = json.dumps({"action": "stop", "manifest": None})
+        payload = {"choices": [{"message": {"role": "assistant", "content": content}}]}
+
+        class _Resp:
+            def read(self) -> bytes:
+                return json.dumps(payload).encode("utf-8")
+
+            def __enter__(self) -> _Resp:
+                return self
+
+            def __exit__(self, *_exc: object) -> None:
+                return None
+
+        return _Resp()
+
+    reply = llm.request_map_with_tools(
+        "map",
+        tools=map_tools.OPENROUTER_TOOLS,
+        run_tool=session.run,
+        env={llm.ENV_API_KEY: "k"},
+        opener=open_req,
+        max_rounds=4,
+    )
+    assert calls["n"] == 2
+    assert reply.action == "stop"
 
 
 def test_request_map_with_tools_validation_retry(tmp_path: Path) -> None:

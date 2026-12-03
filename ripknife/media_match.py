@@ -20,8 +20,13 @@ from ripknife.makemkv import TitleInfo
 from ripknife.title_verify import _MIN_EPISODE_SEC, _tv_episode_cluster_indices
 
 MOVIE_FEATURE_MIN_SEC = 5400  # 90m theatrical floor
-_DISC_MARK_RE = re.compile(
-    r"\b(?:season|series|cour|disc|volume|vol\.?)\b",
+# Season packaging only — bare "Disc One" / "Vol 2" is multi-disc movie, not TV.
+_SEASON_PACKAGING_RE = re.compile(
+    r"\b(?:season|series|cour)\b",
+    re.IGNORECASE,
+)
+_DISC_ID_SEASON_RE = re.compile(
+    r"(?:^|-)(?:s|season-)(\d+)(?:-|$)",
     re.IGNORECASE,
 )
 _TMDB_ANIMATION_GENRE_ID = 16
@@ -238,7 +243,7 @@ def classify_disc_shape(
 ) -> DiscShape:
     meta = meta or {}
     label = disc_label(scan, meta)
-    season_label = bool(_DISC_MARK_RE.search(label))
+    season_label = bool(_SEASON_PACKAGING_RE.search(label))
     movie_outlier = has_movie_feature_outlier(scan, meta)
     cluster = tv_episode_cluster(scan)
 
@@ -281,6 +286,15 @@ def season_from_label(label: str) -> int | None:
         number = int(token)
         return number if number >= 1 else None
     return _SEASON_WORD.get(token)
+
+
+def season_from_disc_id(disc_id: str) -> int | None:
+    """Parse ``show-s2-d1`` / ``show-season-2-disc-1`` style staging ids."""
+    match = _DISC_ID_SEASON_RE.search(disc_id or "")
+    if not match:
+        return None
+    number = int(match.group(1))
+    return number if number >= 1 else None
 
 
 def fetch_movie_hint(
@@ -352,7 +366,12 @@ def build_media_match_context(
         notes.append("ambiguous_but_strong_title_hint")
 
     if shape is DiscShape.TV:
-        season = season_from_label(label) or 1
+        disc_id = scan_json.name.removesuffix(".scan.json")
+        season = (
+            season_from_label(label)
+            or season_from_disc_id(disc_id)
+            or 1
+        )
         ctx.season = season
         query = tvmaze.show_query_from_disc_name(label) or label
         if query:

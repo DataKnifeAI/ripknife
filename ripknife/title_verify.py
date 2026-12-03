@@ -415,14 +415,22 @@ def dominant_episode_titles_missing(
     if summary.detected:
         cluster = summary.cluster_indices
     else:
-        min_episode_sec = manifest.meta.min_episode_sec or _MIN_EPISODE_SEC
+        # ``0`` is a deliberate floor (shorts); only None means default.
+        min_episode_sec = (
+            _MIN_EPISODE_SEC
+            if manifest.meta.min_episode_sec is None
+            else manifest.meta.min_episode_sec
+        )
         cluster = _tv_episode_cluster_indices(
             titles, min_episode_sec=min_episode_sec
         )
         if not cluster:
             return []
     tracked = {track.makemkv_title for track in manifest.tracks}
-    return sorted(idx for idx in cluster if idx not in tracked)
+    skipped = {entry.makemkv_title for entry in manifest.skips}
+    return sorted(
+        idx for idx in cluster if idx not in tracked and idx not in skipped
+    )
 
 
 def _movie_title_index(manifest: MovieManifest, titles: dict[int, TitleInfo]) -> int | None:
