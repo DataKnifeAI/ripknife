@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from ripknife import llm, map_tools, media_match
 
 
@@ -37,6 +39,78 @@ def test_session_classify_movie(tmp_path: Path) -> None:
     assert out.payload["shape"] == "movie"
     assert out.payload["required_kind"] == "movie"
     assert out.payload["feature_title_index"] == 1
+
+
+def test_lookup_tv_keeps_season_disc_with_long_title(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Season packaging plus a long title is still a TV lookup (play-all / long episode)."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [(1, "Home")],
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "example-season-1.scan.json"
+    meta = pending / "example-season-1.meta.json"
+    payload = {
+        "disc_name": "Example Season 1",
+        "titles": [
+            {"index": 0, "duration_sec": 6000},
+            {"index": 1, "duration_sec": 3100},
+            {"index": 2, "duration_sec": 3100},
+        ],
+        "identification": {
+            "bluray_title": "Example Season 1",
+            "feature_duration_sec": 6000,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession("example-season-1", scan, meta)
+    out = session.run(map_tools.TOOL_TV, {})
+    assert out.payload["ok"] is True
+    assert out.payload["season"] == 1
+    assert out.payload["episodes"] == [{"number": 1, "name": "Home"}]
+
+
+def test_priors_mark_other_seasons_as_layout() -> None:
+    session = map_tools.MapToolSession(
+        "cr-season-scope-show-s2-d1",
+        Path("missing.scan.json"),
+        Path("missing.meta.json"),
+        load_priors=lambda _disc: [("cr-season-scope-show-s1-d1.yaml", "title: Home\n")],
+    )
+    out = session.run(map_tools.TOOL_PRIORS, {})
+    assert out.payload["manifests"][0]["role"] == "layout"
+    assert out.payload["manifests"][0]["season"] == 1
+    assert "episode 01" in out.payload["instruction"]
+    assert "highest already used" not in out.payload["instruction"]
+
+
+def test_lookup_movie_uses_ambiguous_fingerprint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(media_match, "fetch_movie_hint", lambda *_args, **_kwargs: None)
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "bdrom.scan.json"
+    meta = pending / "bdrom.meta.json"
+    payload = {
+        "disc_name": "BDROM",
+        "titles": [
+            {"index": 0, "duration_sec": 600},
+            {"index": 1, "duration_sec": 900},
+        ],
+        "identification": {"fingerprint_title": "Harbor Lantern"},
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession("bdrom", scan, meta)
+    out = session.run(map_tools.TOOL_MOVIE, {})
+    assert out.payload["ok"] is True
+    assert out.payload["match"]["title"] == "Harbor Lantern"
+    assert out.payload["match"]["source"] == "fingerprint"
 
 
 def test_session_rejects_tv_lookup_on_movie(tmp_path: Path) -> None:

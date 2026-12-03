@@ -712,8 +712,9 @@ def _prior_manifest_prompt_block(disc_id: str, *, limit: int = 2) -> str:
             break
     chunks: list[str] = [
         "\n\nPrior same-series manifests (ALREADY RIPPED — do not reuse their "
-        "episode titles on this disc). Continue episode numbers after the "
-        "highest already used. Match the track/skip pattern when the disc "
+        "episode titles on this disc). "
+        + _prior_continuation_note(disc_id, chosen)
+        + "Match the track/skip pattern when the disc "
         "layout matches. Use NEW real episode titles for this disc only "
         "(official DVD/Blu-ray order). Never paste Episode N placeholders; "
         "never copy the YAML verbatim:\n"
@@ -725,7 +726,7 @@ def _prior_manifest_prompt_block(disc_id: str, *, limit: int = 2) -> str:
             continue
         if not body:
             continue
-        chunks.append(f"--- {path} ---\n{body}\n")
+        chunks.append(f"--- {path} ({_prior_role_label(disc_id, path.stem)}) ---\n{body}\n")
     return "".join(chunks) if len(chunks) > 1 else ""
 
 
@@ -844,9 +845,44 @@ def _episode_titles_from_yaml(path: Path) -> set[str]:
     return titles
 
 
+def _prior_role_label(disc_id: str, stem: str) -> str:
+    season = media_match.season_from_disc_id(stem)
+    if not media_match.episode_numbering_season(disc_id, stem):
+        label = f"season {season}, " if season is not None else ""
+        return f"{label}layout only"
+    if season is not None:
+        return f"season {season}, numbering"
+    return "numbering"
+
+
+def _prior_continuation_note(disc_id: str, paths: list[Path]) -> str:
+    """Episode numbers continue only within the current season."""
+    current = media_match.season_from_disc_id(disc_id)
+    layout = [
+        path
+        for path in paths
+        if not media_match.episode_numbering_season(disc_id, path.stem)
+    ]
+    numbering = [path for path in paths if path not in layout]
+    if layout and not numbering and current is not None:
+        return (
+            f"These files are other seasons (layout only). Start season {current} "
+            "at episode 01. Do not continue their episode numbers. "
+        )
+    if layout and current is not None:
+        return (
+            f"Continue episode numbers after the highest already used in season "
+            f"{current} only. Other seasons are layout references, not numbering "
+            "references. "
+        )
+    return "Continue episode numbers after the highest already used. "
+
+
 def _prior_series_episode_titles(disc_id: str) -> set[str]:
     titles: set[str] = set()
     for path in find_similar_series_manifests(disc_id):
+        if not media_match.episode_numbering_season(disc_id, path.stem):
+            continue
         titles |= _episode_titles_from_yaml(path)
     return titles
 

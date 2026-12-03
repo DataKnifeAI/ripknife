@@ -709,6 +709,82 @@ def test_validated_manifest_rejects_tv_skipping_movie_feature() -> None:
         map_agent._validated_manifest(raw, "The Bad Guys", scan)
 
 
+def test_validated_manifest_allows_skipping_tv_play_all() -> None:
+    """A play-all playlist is not a theatrical feature. Mapping the episodes is valid."""
+    scan = {
+        "disc_name": "Example Show",
+        "titles": [
+            {"index": 0, "duration_sec": 8640},
+            *[{"index": idx, "duration_sec": 1440} for idx in range(1, 7)],
+        ],
+        "identification": {"feature_duration_sec": 8640},
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "example-show-s1-d1",
+            "disc_name": "Example Show",
+            "show": "Example Show",
+            "season": 1,
+        },
+        "output": {"season_dir": "Example Show/Season 1"},
+        "tracks": [
+            {
+                "slot": idx,
+                "makemkv_title": idx,
+                "episode": f"{idx:02d}",
+                "title": f"Story {idx}",
+            }
+            for idx in range(1, 7)
+        ],
+    }
+    model = map_agent._validated_manifest(raw, "Example Show", scan)
+    assert model.kind == "tv_disc"
+
+
+def test_prior_titles_stay_inside_the_current_season(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    (done / "cr-season-scope-show-s1-d1.yaml").write_text(
+        "kind: tv_disc\ntracks:\n- title: Home\n",
+        encoding="utf-8",
+    )
+    (done / "cr-season-scope-show-s2-d1.yaml").write_text(
+        "kind: tv_disc\ntracks:\n- title: Away\n",
+        encoding="utf-8",
+    )
+    season_two = map_agent._prior_series_episode_titles("cr-season-scope-show-s2-d2")
+    assert season_two == {"away"}
+    season_one = map_agent._prior_series_episode_titles("cr-season-scope-show-s1-d2")
+    assert season_one == {"home"}
+
+
+def test_prior_prompt_does_not_continue_other_seasons(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    (done / "cr-season-scope-show-s1-d1.yaml").write_text(
+        "kind: tv_disc\ntracks:\n- episode: '12'\n  title: Home\n",
+        encoding="utf-8",
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "cr-season-scope-show-s2-d1.scan.json"
+    scan.write_text("{}", encoding="utf-8")
+    ready = tmp_path / "staging" / "ready" / "cr-season-scope-show-s2-d1.yaml"
+    legacy = map_agent._prompt_with_disc(
+        "cr-season-scope-show-s2-d1", scan, ready, tool_loop=False
+    )
+    assert "layout only" in legacy
+    assert "episode 01" in legacy
+    assert "highest already used" not in legacy
+
+
 def test_prompt_with_disc_tool_loop_defers_priors_to_tool(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -740,6 +816,8 @@ def test_prompt_with_disc_tool_loop_defers_priors_to_tool(
     assert "Prior same-series manifests" in legacy
     assert "A Dangerous Woman Arrives" in legacy
     assert str(prior) in legacy
+    assert "highest already used" in legacy
+    assert "layout only" not in legacy
 
 
 def test_find_similar_series_manifests_does_not_copy(

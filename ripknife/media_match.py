@@ -26,7 +26,9 @@ _SEASON_PACKAGING_RE = re.compile(
     re.IGNORECASE,
 )
 _DISC_ID_SEASON_RE = re.compile(
-    r"(?:^|-)(?:s|season-)(\d+)(?:-|$)",
+    r"(?:^|-)"
+    r"(?:s(?P<num>\d+)|season-(?P<token>\d+|one|two|three|four|five|six|seven|eight|nine|ten))"
+    r"(?:-|$)",
     re.IGNORECASE,
 )
 _TMDB_ANIMATION_GENRE_ID = 16
@@ -155,6 +157,7 @@ def disc_label(scan: dict[str, Any], meta: dict[str, Any] | None = None) -> str:
 
 
 def feature_duration_sec(scan: dict[str, Any], meta: dict[str, Any] | None = None) -> int | None:
+    """Recorded feature length, or the longest title when identify did not set one."""
     meta = meta or {}
     for blob in (meta, scan):
         ident = blob.get("identification")
@@ -165,7 +168,7 @@ def feature_duration_sec(scan: dict[str, Any], meta: dict[str, Any] | None = Non
         value = blob.get("feature_duration_sec")
         if isinstance(value, int) and not isinstance(value, bool) and value > 0:
             return value
-    return None
+    return identify.feature_duration_sec(title_rows(scan))
 
 
 def title_rows(scan: dict[str, Any]) -> list[dict[str, Any]]:
@@ -237,6 +240,43 @@ def tv_episode_cluster(scan: dict[str, Any]) -> tuple[int, ...]:
     return tuple(sorted(cluster))
 
 
+def feature_is_episode_play_all(
+    scan: dict[str, Any],
+    feature: int | None,
+    cluster: tuple[int, ...],
+) -> bool:
+    """True when ``feature`` is the sum of an episode cluster, not a film.
+
+    A theatrical feature plus similar-length extras (Turbo: ~95m feature,
+    unrelated shorts and a ~61m pack) does not match. A play-all playlist
+    does: its duration tracks the episode titles within a few minutes.
+    """
+    if feature is None or len(cluster) < 3:
+        return False
+    feat_idx = feature_title_index(scan, feature)
+    members = {idx for idx in cluster if idx != feat_idx}
+    if len(members) < 3:
+        return False
+    total = 0
+    found = 0
+    for row in title_rows(scan):
+        if not isinstance(row, dict) or "index" not in row:
+            continue
+        try:
+            idx = int(row["index"])
+            dur = int(row.get("duration_sec") or 0)
+        except (TypeError, ValueError):
+            continue
+        if idx not in members:
+            continue
+        total += dur
+        found += 1
+    if found < 3:
+        return False
+    slack = max(180, feature // 20)
+    return abs(total - feature) <= slack
+
+
 def classify_disc_shape(
     scan: dict[str, Any],
     meta: dict[str, Any] | None = None,
@@ -249,6 +289,10 @@ def classify_disc_shape(
 
     feature = feature_duration_sec(scan, meta)
     feat_idx = feature_title_index(scan, feature)
+    # Play-all of an episode cluster is TV even when the label omits "Season".
+    # Duration alone cannot separate that playlist from a theatrical feature.
+    if feature_is_episode_play_all(scan, feature, cluster):
+        return DiscShape.TV
     # Theatrical feature on a non-season disc wins over short "episode-like"
     # extras (Turbo BD: ~95m feature + bonus shorts + ~61m pack). TVMaze
     # otherwise maps those shorts as a same-named series.
@@ -289,12 +333,28 @@ def season_from_label(label: str) -> int | None:
 
 
 def season_from_disc_id(disc_id: str) -> int | None:
-    """Parse ``show-s2-d1`` / ``show-season-2-disc-1`` style staging ids."""
+    """Parse ``show-s2-d1`` / ``show-season-2-disc-1`` / ``show-season-one-disc-two``."""
     match = _DISC_ID_SEASON_RE.search(disc_id or "")
     if not match:
         return None
-    number = int(match.group(1))
-    return number if number >= 1 else None
+    token = (match.group("num") or match.group("token") or "").casefold()
+    if token.isdigit():
+        number = int(token)
+        return number if number >= 1 else None
+    return _SEASON_WORD.get(token)
+
+
+def episode_numbering_season(disc_id: str, other_slug: str) -> bool:
+    """True when ``other_slug`` may continue episode numbers for ``disc_id``.
+
+    A different known season is a layout reference only. Missing season tokens
+    stay eligible so priors are not dropped when the id cannot be parsed.
+    """
+    current = season_from_disc_id(disc_id)
+    other = season_from_disc_id(other_slug)
+    if current is None or other is None:
+        return True
+    return current == other
 
 
 def fetch_movie_hint(
@@ -364,6 +424,10 @@ def build_media_match_context(
             notes.append("fail_closed")
             return ctx
         notes.append("ambiguous_but_strong_title_hint")
+        ctx.movie_hint = _hint_from_recorded_title(
+            fingerprint, bluray, allow_generic_bluray=False
+        )
+        return ctx
 
     if shape is DiscShape.TV:
         disc_id = scan_json.name.removesuffix(".scan.json")
@@ -383,17 +447,33 @@ def build_media_match_context(
     if shape is DiscShape.MOVIE:
         query = tvmaze.show_query_from_disc_name(label) or label
         hint = fetch_movie_hint(query, feature_duration_sec=feature)
-        if hint is None and isinstance(fingerprint, str) and fingerprint.strip():
-            hint = MovieMatchHint(title=fingerprint.strip(), source="fingerprint")
-        if hint is None and isinstance(bluray, str) and bluray.strip():
-            cleaned = " ".join(bluray.split()).replace(":", " -")
-            hint = MovieMatchHint(title=cleaned, source="bdmt")
+        if hint is None:
+            hint = _hint_from_recorded_title(
+                fingerprint, bluray, allow_generic_bluray=True
+            )
         ctx.movie_hint = hint
         if hint:
             notes.append(f"movie_hint={hint.display()} animated={hint.animated}")
         return ctx
 
     return ctx
+
+
+def _hint_from_recorded_title(
+    fingerprint: object,
+    bluray: object,
+    *,
+    allow_generic_bluray: bool,
+) -> MovieMatchHint | None:
+    """Fingerprint wins; otherwise a Blu-ray title already on the scan."""
+    if isinstance(fingerprint, str) and fingerprint.strip():
+        return MovieMatchHint(title=fingerprint.strip(), source="fingerprint")
+    if not isinstance(bluray, str) or not bluray.strip():
+        return None
+    if not allow_generic_bluray and identify.is_generic_disc_name(bluray):
+        return None
+    cleaned = " ".join(bluray.split()).replace(":", " -")
+    return MovieMatchHint(title=cleaned, source="bdmt")
 
 
 def _rank_movie_hints(

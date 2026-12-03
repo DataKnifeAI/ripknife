@@ -216,8 +216,11 @@ class MapToolSession:
                     "error": "disc is movie-shaped; use lookup_movie, not TVMaze",
                 }
             )
+        # TV shape already decided a long title is a play-all or season episode.
+        # Blocking it here leaves no lookup: lookup_movie rejects TV contexts.
         if (
-            ctx.feature_duration_sec is not None
+            ctx.shape is not media_match.DiscShape.TV
+            and ctx.feature_duration_sec is not None
             and ctx.feature_duration_sec >= media_match.MOVIE_FEATURE_MIN_SEC
             and ctx.feature_title_index is not None
         ):
@@ -331,17 +334,43 @@ class MapToolSession:
         if self.load_priors is None:
             return ToolOutcome({"ok": True, "manifests": [], "count": 0})
         rows = self.load_priors(self.disc_id)[:limit]
+        current = media_match.season_from_disc_id(self.disc_id)
+        manifests: list[dict[str, Any]] = []
+        for path, body in rows:
+            season = media_match.season_from_disc_id(Path(path).stem)
+            numbering = media_match.episode_numbering_season(self.disc_id, Path(path).stem)
+            manifests.append(
+                {
+                    "path": path,
+                    "yaml": body,
+                    "season": season,
+                    "role": "numbering" if numbering else "layout",
+                }
+            )
+        roles = {item["role"] for item in manifests}
+        if "layout" in roles and "numbering" not in roles and current is not None:
+            instruction = (
+                "These files are other seasons (layout only). "
+                f"Start season {current} at episode 01. Do not continue their "
+                "episode numbers. Do not reuse their episode titles."
+            )
+        elif "layout" in roles and current is not None:
+            instruction = (
+                "Do not reuse episode titles from these files. Continue episode "
+                f"numbers only after the highest already used in season {current}. "
+                "Manifests with role=layout are other seasons — layout references only."
+            )
+        else:
+            instruction = (
+                "Do not reuse episode titles from these files. Continue "
+                "episode numbers after the highest already used."
+            )
         return ToolOutcome(
             {
                 "ok": True,
-                "count": len(rows),
-                "manifests": [
-                    {"path": path, "yaml": body} for path, body in rows
-                ],
-                "instruction": (
-                    "Do not reuse episode titles from these files. Continue "
-                    "episode numbers after the highest already used."
-                ),
+                "count": len(manifests),
+                "manifests": manifests,
+                "instruction": instruction,
             }
         )
 

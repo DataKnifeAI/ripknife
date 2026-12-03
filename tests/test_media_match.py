@@ -101,6 +101,7 @@ def test_classify_disc_one_label_is_not_tv(tmp_path: Path) -> None:
 def test_season_from_disc_id() -> None:
     assert media_match.season_from_disc_id("show-s2-d1") == 2
     assert media_match.season_from_disc_id("show-season-3-disc-1") == 3
+    assert media_match.season_from_disc_id("dan-da-dan-season-one-disc-two") == 1
     assert media_match.season_from_disc_id("turbo-2013") is None
 
 
@@ -125,3 +126,56 @@ def test_classify_turbo_style_feature_plus_shorts(tmp_path: Path) -> None:
     data = media_match.load_scan_dict(scan)
     assert media_match.classify_disc_shape(data) is media_match.DiscShape.MOVIE
     assert media_match.feature_title_index(data, 5740) == 0
+
+
+def test_classify_feature_plus_trailer_without_recorded_duration() -> None:
+    """A long title plus a trailer is a movie even when identify omitted the field."""
+    data = {
+        "disc_name": "HARBOR_LANTERN",
+        "titles": [
+            {"index": 0, "duration_sec": 90},
+            {"index": 1, "duration_sec": 6120},
+        ],
+    }
+    assert media_match.feature_duration_sec(data) == 6120
+    assert media_match.classify_disc_shape(data) is media_match.DiscShape.MOVIE
+
+
+def test_classify_play_all_without_season_label_is_tv() -> None:
+    """Four episodes plus a playlist that sums to them stay TV without 'Season'."""
+    data = {
+        "disc_name": "Example Show",
+        "titles": [
+            {"index": 0, "duration_sec": 6000},
+            {"index": 1, "duration_sec": 1500},
+            {"index": 2, "duration_sec": 1500},
+            {"index": 3, "duration_sec": 1500},
+            {"index": 4, "duration_sec": 1500},
+            {"index": 5, "duration_sec": 3200},
+        ],
+        "identification": {
+            "bluray_title": "Example Show",
+            "feature_duration_sec": 6000,
+        },
+    }
+    assert media_match.classify_disc_shape(data) is media_match.DiscShape.TV
+
+
+def test_ambiguous_fingerprint_sets_movie_hint(tmp_path: Path) -> None:
+    scan = _write_scan(
+        tmp_path / "bdrom.scan.json",
+        {
+            "disc_name": "BDROM",
+            "titles": [
+                {"index": 0, "duration_sec": 600},
+                {"index": 1, "duration_sec": 900},
+            ],
+            "identification": {"fingerprint_title": "Harbor Lantern"},
+        },
+    )
+    ctx = media_match.build_media_match_context(scan)
+    assert ctx.shape is media_match.DiscShape.AMBIGUOUS
+    assert ctx.fail_closed is False
+    assert ctx.movie_hint is not None
+    assert ctx.movie_hint.title == "Harbor Lantern"
+    assert ctx.movie_hint.source == "fingerprint"

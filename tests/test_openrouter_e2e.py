@@ -124,7 +124,11 @@ def test_map_and_decisions_end_to_end(
 
     def urlopen(req: object, timeout: float | None = None) -> _Resp:
         captured.append(req)
-        assert timeout in (llm.MAP_HTTP_TIMEOUT_SEC, llm.HTTP_TIMEOUT_SEC)
+        assert timeout in (
+            llm.MAP_HTTP_TIMEOUT_SEC,
+            llm.MAP_TOOL_ROUND_TIMEOUT_SEC,
+            llm.HTTP_TIMEOUT_SEC,
+        )
         assert pending, "OpenRouter called with no scripted response"
         return _Resp(pending.pop(0))
 
@@ -140,13 +144,16 @@ def test_map_and_decisions_end_to_end(
     assert rc == map_agent.MAP_EXIT_AUTH
     assert _ready_yamls(tmp_path) == []
 
-    pending.append(_chat("this is not json"))
+    # Bare content is not a tool call. The loop asks again until max rounds.
+    rounds = llm.MAP_TOOL_MAX_ROUNDS
+    pending.extend(_chat("this is not json") for _ in range(rounds))
     rc = map_agent.run_map_agent(DISC_ID, scan_json, background=True, env=env)
     assert rc == 1
     assert _ready_yamls(tmp_path) == []
 
-    pending.append(
+    pending.extend(
         _chat(json.dumps({"action": "copy_to_nas", "manifest": _movie_manifest()}))
+        for _ in range(rounds)
     )
     rc = map_agent.run_map_agent(DISC_ID, scan_json, background=True, env=env)
     assert rc == 1
@@ -174,7 +181,7 @@ def test_map_and_decisions_end_to_end(
     verified = step_verify_titles(manifest, scan)
     assert verified.ok, verified.message
 
-    map_req = captured[2]
+    map_req = captured[rounds * 2]
     map_body = json.loads(map_req.data.decode("utf-8"))
     assert map_req.get_full_url() == llm.OPENROUTER_CHAT_URL
     assert map_body["model"] == "test/map-model"
@@ -210,7 +217,7 @@ def test_map_and_decisions_end_to_end(
     )
 
     decision_bodies = [
-        json.loads(req.data.decode("utf-8")) for req in captured[3:]
+        json.loads(req.data.decode("utf-8")) for req in captured[rounds * 2 + 1 :]
     ]
     assert [body["model"] for body in decision_bodies] == [
         "test/failure-model",
