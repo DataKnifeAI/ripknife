@@ -430,3 +430,41 @@ def test_scan_title_hints_marks_decoy_and_recommended() -> None:
     hints = scan_title_hints(titles, minlength=300)
     assert "recommended feature" in hints[0]
     assert "decoy" in hints[169]
+
+
+def test_dominant_episode_titles_missing_near_equal_tv_cluster() -> None:
+    from ripknife.models import TvDiscManifest
+    from ripknife.title_verify import dominant_episode_titles_missing
+
+    scan = {
+        "titles": [
+            {"index": 0, "name": "ep", "duration": "0:23:55", "duration_sec": 1435, "size_bytes": 1},
+            {"index": 1, "name": "ep", "duration": "0:23:55", "duration_sec": 1435, "size_bytes": 1},
+            {"index": 2, "name": "short", "duration": "0:09:09", "duration_sec": 549, "size_bytes": 1},
+            {"index": 3, "name": "ep", "duration": "0:23:40", "duration_sec": 1420, "size_bytes": 1},
+            {"index": 4, "name": "ep", "duration": "0:24:10", "duration_sec": 1450, "size_bytes": 1},
+            {"index": 5, "name": "extra", "duration": "0:18:19", "duration_sec": 1099, "size_bytes": 1},
+            {"index": 6, "name": "ep", "duration": "0:23:55", "duration_sec": 1435, "size_bytes": 1},
+            {"index": 7, "name": "ep", "duration": "0:23:55", "duration_sec": 1435, "size_bytes": 1},
+        ]
+    }
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {
+                "id": "show-s1-d2",
+                "disc_name": "Show S1 D2",
+                "show": "Show",
+                "season": 1,
+            },
+            "output": {"season_dir": "Show/Season 1"},
+            "nas": {"share": "/tmp/Show"},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 3, "episode": "07", "title": "A"},
+                {"slot": 2, "makemkv_title": 4, "episode": "08", "title": "B"},
+                {"slot": 3, "makemkv_title": 6, "episode": "09", "title": "C"},
+                {"slot": 4, "makemkv_title": 7, "episode": "10", "title": "D"},
+            ],
+        }
+    )
+    assert dominant_episode_titles_missing(manifest, scan) == [0, 1]

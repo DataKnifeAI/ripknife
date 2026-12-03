@@ -20,7 +20,7 @@ from typing import Any, TextIO
 import yaml
 from pydantic import ValidationError
 
-from ripknife import llm
+from ripknife import llm, map_tools, media_match
 from ripknife.models import MovieManifest, TvDiscManifest, prepare_manifest_dict
 from ripknife.paths import (
     LOG_ROOT,
@@ -71,8 +71,11 @@ _RESOURCE_RE = re.compile(
 )
 # Line-start only, so the prompt's mention of the token is not a failure.
 _AMBIGUOUS_RE = re.compile(r"(?m)^MAP_AMBIGUOUS:")
+# Numeric (s1-d2 / season-1-disc-2) and word (season-one-disc-two) suffixes.
+_SEASON_TOKEN = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
 _SERIES_SUFFIX_RE = re.compile(
-    r"-(?:s\d+|season-\d+)(?:-d\d+|-disc-\d+)?(?:-.*)?$",
+    rf"-(?:s\d+|season-{_SEASON_TOKEN})"
+    rf"(?:-d\d+|-disc-{_SEASON_TOKEN})?(?:-.*)?$",
     re.IGNORECASE,
 )
 # Prompt allows staging/ready/<identified-slug>.yaml instead of {disc_id}.yaml
@@ -397,7 +400,10 @@ def format_map_alert_lines(
     elif kind == MAP_FAIL_RESOURCE:
         lines = [
             f"{code} — OpenRouter rate limit for disc {disc_id}",
-            f"Action: wait and retry, or hand-write staging/ready/{disc_id}.yaml",
+            (
+                "Action: automatic cool-down retries exhausted; wait and rematch, "
+                f"or hand-write staging/ready/{disc_id}.yaml"
+            ),
         ]
     elif kind == MAP_FAIL_NOT_FOUND:
         lines = [
@@ -681,21 +687,214 @@ def build_map_prompt(
     return instruction + context + _local_mapper_notes()
 
 
-def _prompt_with_disc(disc_id: str, scan_json: Path, ready_yaml: Path) -> str:
+def _prior_manifest_prompt_block(disc_id: str, *, limit: int = 2) -> str:
+    """Inline prior same-series YAML so the map model can continue episodes.
+
+    OpenRouter has no filesystem; path-only hints are useless. Prefer
+    ``staging/done`` over config copies; one file per stem.
+    """
+    rows = _prior_manifest_rows(disc_id, limit=limit)
+    if not rows:
+        return ""
+    paths = [Path(path) for path, _body in rows]
+    chunks: list[str] = [
+        "\n\nPrior same-series manifests (ALREADY RIPPED — template only, not copied). "
+        + _prior_continuation_note(disc_id, paths)
+        + "Match the track/skip pattern when the disc "
+        "layout matches. Use real episode titles for this disc "
+        "(official DVD/Blu-ray order). Never paste Episode N placeholders; "
+        "never copy the YAML verbatim:\n"
+    ]
+    for path, body in rows:
+        chunks.append(
+            f"--- {path} ({_prior_role_label(disc_id, Path(path).stem)}) ---\n{body}\n"
+        )
+    return "".join(chunks)
+
+
+# Keep alias for movie-feature validation (same floor as media_match).
+_MOVIE_FEATURE_MIN_SEC = media_match.MOVIE_FEATURE_MIN_SEC
+
+
+def _should_attach_episode_guide(scan_json: Path, meta_json: Path) -> bool:
+    """TV season labels get episode tools; movie outliers must not."""
+    scan = media_match.load_scan_dict(scan_json)
+    meta = media_match.load_meta_dict(meta_json)
+    shape = media_match.classify_disc_shape(scan, meta)
+    return shape is media_match.DiscShape.TV
+
+
+def _episode_guide_prompt_block(scan_json: Path, meta_json: Path) -> str:
+    """Legacy one-shot hint; tool loop prefers lookup_tv_episodes instead."""
+    if not _should_attach_episode_guide(scan_json, meta_json):
+        return ""
+    from ripknife import tvmaze
+
+    label = media_match.disc_label(
+        media_match.load_scan_dict(scan_json),
+        media_match.load_meta_dict(meta_json),
+    )
+    query = tvmaze.show_query_from_disc_name(label)
+    if not query:
+        return ""
+    disc_id = scan_json.name.replace(".scan.json", "")
+    season = (
+        media_match.season_from_label(label)
+        or media_match.season_from_disc_id(disc_id)
+        or 1
+    )
+    episodes = tvmaze.fetch_season_episode_names(query, season)
+    return tvmaze.format_episode_guide_block(query, season, episodes)
+
+
+def _ranked_prior_paths(disc_id: str) -> list[Path]:
+    hits = find_similar_series_manifests(disc_id)
+    ranked = sorted(
+        hits,
+        key=lambda p: (0 if "staging/done" in p.as_posix() else 1, str(p)),
+    )
+    chosen: list[Path] = []
+    seen: set[str] = set()
+    for path in ranked:
+        stem = path.stem.lower()
+        if stem in seen:
+            continue
+        seen.add(stem)
+        chosen.append(path)
+    return chosen
+
+
+def _prior_manifest_rows(disc_id: str, *, limit: int = 2) -> list[tuple[str, str]]:
+    readable: list[tuple[Path, str]] = []
+    for path in _ranked_prior_paths(disc_id):
+        try:
+            body = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if not body:
+            continue
+        readable.append((path, body))
+    keep = media_match.select_prior_indexes(
+        disc_id,
+        [path.stem for path, _body in readable],
+        limit,
+    )
+    return [(str(readable[index][0]), readable[index][1]) for index in keep]
+
+
+def _prompt_with_disc(
+    disc_id: str,
+    scan_json: Path,
+    ready_yaml: Path,
+    *,
+    tool_loop: bool = True,
+) -> str:
     prompt = build_map_prompt(disc_id, scan_json, ready_yaml=ready_yaml)
     meta_json = scan_json.parent / f"{disc_id}.meta.json"
     meta_body = (
         meta_json.read_text(encoding="utf-8") if meta_json.is_file() else "(none)"
     )
     scan_body = scan_json.read_text(encoding="utf-8")
+    parts = [prompt]
+    if tool_loop:
+        parts.append(map_tools.tool_loop_system_addon())
+    else:
+        parts.append(_prior_manifest_prompt_block(disc_id))
+        parts.append(_episode_guide_prompt_block(scan_json, meta_json))
+    parts.append("\n\nScan JSON:\n")
+    parts.append(scan_body)
+    parts.append("\n\nPending meta JSON:\n")
+    parts.append(meta_body)
+    parts.append("\n")
+    return "".join(parts)
+
+
+def _episode_titles_from_yaml(path: Path) -> set[str]:
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    titles: set[str] = set()
+    for track in data.get("tracks") or []:
+        if not isinstance(track, dict):
+            continue
+        title = track.get("title")
+        if isinstance(title, str) and title.strip():
+            titles.add(title.strip().casefold())
+        split = track.get("split")
+        if not isinstance(split, dict):
+            continue
+        for output in split.get("outputs") or []:
+            if not isinstance(output, dict):
+                continue
+            out_title = output.get("title")
+            if isinstance(out_title, str) and out_title.strip():
+                titles.add(out_title.strip().casefold())
+    return titles
+
+
+def _prior_role_label(disc_id: str, stem: str) -> str:
+    season = media_match.season_from_disc_id(stem)
+    if not media_match.episode_numbering_season(disc_id, stem):
+        label = f"season {season}, " if season is not None else ""
+        return f"{label}layout only"
+    if season is not None:
+        return f"season {season}, numbering"
+    return "numbering"
+
+
+def _prior_continuation_note(disc_id: str, paths: list[Path]) -> str:
+    """Episode numbers continue only within the current season."""
+    current = media_match.season_from_disc_id(disc_id)
+    layout = [
+        path
+        for path in paths
+        if not media_match.episode_numbering_season(disc_id, path.stem)
+    ]
+    numbering = [path for path in paths if path not in layout]
+    if layout and not numbering and current is not None:
+        return (
+            f"These files are other seasons (layout only). Start season {current} "
+            "at episode 01. Do not continue their episode numbers. "
+            "Their episode titles may be reused. "
+        )
+    if layout and current is not None:
+        return (
+            "Do not reuse episode titles from numbering manifests. "
+            f"Continue episode numbers after the highest already used in season "
+            f"{current} only. Other seasons are layout references, not numbering "
+            "references; their episode titles may be reused. "
+        )
     return (
-        prompt
-        + "\n\nScan JSON:\n"
-        + scan_body
-        + "\n\nPending meta JSON:\n"
-        + meta_body
-        + "\n"
+        "Do not reuse episode titles from these numbering manifests. "
+        "Continue episode numbers after the highest already used. "
     )
+
+
+def _prior_series_episode_titles(disc_id: str) -> set[str]:
+    titles: set[str] = set()
+    for path in find_similar_series_manifests(disc_id):
+        if not media_match.episode_numbering_season(disc_id, path.stem):
+            continue
+        titles |= _episode_titles_from_yaml(path)
+    return titles
+
+
+def _track_episode_titles(model: TvDiscManifest) -> list[str]:
+    titles: list[str] = []
+    for track in model.tracks:
+        if track.split is not None:
+            titles.extend(
+                output.title.strip()
+                for output in track.split.outputs
+                if output.title and output.title.strip()
+            )
+            continue
+        if track.title and track.title.strip():
+            titles.append(track.title.strip())
+    return titles
 
 
 def _validated_manifest(
@@ -715,17 +914,72 @@ def _validated_manifest(
         raise ValueError("manifest disc_name does not match the scan")
     if _SLUG_RE.fullmatch(model.meta.id.strip()) is None:
         raise ValueError("manifest id is not a safe slug")
-    if isinstance(model, TvDiscManifest) and scan_data is not None:
-        missing = dominant_episode_titles_missing(model, scan_data)
-        if missing:
-            listed = ", ".join(str(idx) for idx in missing)
-            raise ValueError(
-                "missing episode titles "
-                f"{listed} at the dominant duration; "
-                "those are episodes, not duplicate copies"
-            )
+    if isinstance(model, TvDiscManifest):
+        if scan_data is not None:
+            movie_err = _tv_map_skips_movie_feature(model, scan_data)
+            if movie_err:
+                raise ValueError(movie_err)
+            missing = dominant_episode_titles_missing(model, scan_data)
+            if missing:
+                listed = ", ".join(str(idx) for idx in missing)
+                raise ValueError(
+                    "missing episode titles "
+                    f"{listed} at the dominant duration; "
+                    "those are episodes, not duplicate copies"
+                )
+        prior_titles = _prior_series_episode_titles(model.meta.id)
+        if prior_titles:
+            reused = [
+                title
+                for title in _track_episode_titles(model)
+                if title.casefold() in prior_titles
+            ]
+            if reused:
+                sample = ", ".join(reused[:3])
+                raise ValueError(
+                    "episode titles already used on a prior disc of this series "
+                    f"({sample}); continue with new titles for this disc"
+                )
     return model
 
+
+def _tv_map_skips_movie_feature(
+    model: TvDiscManifest, scan_data: dict[str, Any]
+) -> str | None:
+    """Reject TV maps that skip a theatrical-length feature title.
+
+    When an episode-length cluster exists, a long title is the play-all — skipping
+    it is correct. Only reject when the disc looks like a movie feature + extras.
+    """
+    if any(track.extract_chapter or track.split for track in model.tracks):
+        return None
+    if media_match.tv_episode_cluster(scan_data):
+        return None
+    ident = scan_data.get("identification")
+    feature = ident.get("feature_duration_sec") if isinstance(ident, dict) else None
+    if not isinstance(feature, int) or isinstance(feature, bool):
+        return None
+    if feature < _MOVIE_FEATURE_MIN_SEC:
+        return None
+    titles = scan_data.get("titles")
+    if not isinstance(titles, list):
+        return None
+    feature_indices = [
+        int(row["index"])
+        for row in titles
+        if isinstance(row, dict)
+        and "index" in row
+        and abs(int(row.get("duration_sec") or 0) - feature) <= 60
+    ]
+    if not feature_indices:
+        return None
+    tracked = {track.makemkv_title for track in model.tracks}
+    if any(idx in tracked for idx in feature_indices):
+        return None
+    return (
+        "scan has a movie-length feature title not mapped as an episode; "
+        "use kind movie for theatrical features"
+    )
 
 def _write_ready_manifest(model: MovieManifest | TvDiscManifest) -> Path:
     READY_DIR.mkdir(parents=True, exist_ok=True)
@@ -793,30 +1047,19 @@ def run_map_agent(
         )
         return MAP_EXIT_AMBIGUOUS
 
-    merged = merge_repo_env(None if env is None else dict(env))
-    prompt = _prompt_with_disc(disc_id, scan_json, ready_yaml)
-    append_map_log(f"Starting map for DISC_ID={disc_id} scan={scan_json}")
-    append_map_log(f"PROMPT_BEGIN DISC_ID={disc_id}")
-    append_map_log(prompt)
-    append_map_log(f"PROMPT_END DISC_ID={disc_id}")
-    key_state = "set" if str(merged.get(llm.ENV_API_KEY) or "").strip() else "unset"
-    append_map_log(
-        f"OPENROUTER_API_KEY={key_state} model={llm.resolve_model(merged, call='map')}"
-    )
-    timeout = (
-        llm.MAP_HTTP_TIMEOUT_SEC
-        if timeout_sec <= 0
-        else min(timeout_sec, llm.MAP_HTTP_TIMEOUT_SEC)
-    )
-    reply = llm.request_map(prompt, env=merged, opener=opener, timeout=timeout)
-    log_path, log_handle = _open_agent_output_log(disc_id, background=background)
-    try:
-        log_handle.write(
-            f"action={reply.action} failure={reply.failure or '-'}\n"
+    meta_json = scan_json.parent / f"{disc_id}.meta.json"
+    match_ctx = media_match.build_media_match_context(scan_json, meta_json)
+    if match_ctx.fail_closed:
+        detail = match_ctx.fail_reason or "ambiguous disc shape"
+        append_map_log(f"MAP_AMBIGUOUS DISC_ID={disc_id}: {detail}")
+        emit_map_alerts(
+            disc_id,
+            MAP_FAIL_AMBIGUOUS,
+            logger=logger,
+            device=device,
+            detail=detail,
         )
-    finally:
-        log_handle.close()
-    append_map_log(f"Map output → {log_path}")
+        return MAP_EXIT_AMBIGUOUS
 
     try:
         scan_data = json.loads(scan_json.read_text(encoding="utf-8"))
@@ -826,14 +1069,90 @@ def run_map_agent(
             emit_map_alerts(disc_id, MAP_FAIL_OTHER, logger=logger, device=device)
         return 1
 
+    scan_name = _json_disc_name(scan_json)
+
+    def _validate_for_tools(manifest: dict[str, Any]) -> None:
+        _validated_manifest(manifest, scan_name, scan_data)
+
+    session = map_tools.MapToolSession(
+        disc_id=disc_id,
+        scan_json=scan_json,
+        meta_json=meta_json,
+        validate_manifest=_validate_for_tools,
+        load_priors=lambda did: _prior_manifest_rows(did, limit=4),
+    )
+    session.seed_context(match_ctx)
+
+    merged = merge_repo_env(None if env is None else dict(env))
+    prompt = _prompt_with_disc(disc_id, scan_json, ready_yaml, tool_loop=True)
+    append_map_log(f"Starting map for DISC_ID={disc_id} scan={scan_json}")
+    append_map_log(
+        f"media_match shape={match_ctx.shape.value} "
+        f"kind={match_ctx.required_kind or '-'} "
+        f"notes={','.join(match_ctx.notes)}"
+    )
+    append_map_log(f"PROMPT_BEGIN DISC_ID={disc_id}")
+    append_map_log(prompt)
+    append_map_log(f"PROMPT_END DISC_ID={disc_id}")
+    key_state = "set" if str(merged.get(llm.ENV_API_KEY) or "").strip() else "unset"
+    append_map_log(
+        f"OPENROUTER_API_KEY={key_state} model={llm.resolve_model(merged, call='map')} "
+        f"tool_loop=on max_rounds={llm.MAP_TOOL_MAX_ROUNDS}"
+    )
+    round_timeout = (
+        llm.MAP_TOOL_ROUND_TIMEOUT_SEC
+        if timeout_sec <= 0
+        else min(timeout_sec, llm.MAP_TOOL_ROUND_TIMEOUT_SEC)
+    )
+
+    def _rate_limit_sleeper(delay: float) -> None:
+        append_map_log(
+            f"MAP rate-limit cool-down {delay:.0f}s "
+            f"(up to {llm.MAP_RATE_LIMIT_ATTEMPTS} attempts) DISC_ID={disc_id}"
+        )
+        time.sleep(delay)
+
+    def _on_round(round_i: int, detail: str) -> None:
+        append_map_log(f"MAP_TOOL_ROUND {round_i} DISC_ID={disc_id}: {detail}")
+
+    reply = llm.request_map_with_tools(
+        prompt,
+        tools=map_tools.OPENROUTER_TOOLS,
+        run_tool=session.run,
+        env=merged,
+        opener=opener,
+        timeout=round_timeout,
+        max_rounds=llm.MAP_TOOL_MAX_ROUNDS,
+        sleeper=_rate_limit_sleeper,
+        on_round=_on_round,
+    )
+    log_path, log_handle = _open_agent_output_log(disc_id, background=background)
+    try:
+        log_handle.write(
+            f"action={reply.action} failure={reply.failure or '-'}\n"
+        )
+    finally:
+        log_handle.close()
+    append_map_log(f"Map output → {log_path}")
+
     if reply.action == "ambiguous":
         # Film-collision ambiguous is only valid when identify already marked it,
         # or there is no bdmt/fingerprint title. Models often misuse ambiguous on
         # clear TV season discs ("… Season One - Disc One").
+        if match_ctx.fail_closed:
+            append_map_log(f"MAP_AMBIGUOUS DISC_ID={disc_id}: shape fail_closed")
+            emit_map_alerts(
+                disc_id,
+                MAP_FAIL_AMBIGUOUS,
+                logger=logger,
+                device=device,
+                detail=match_ctx.fail_reason,
+            )
+            return MAP_EXIT_AMBIGUOUS
         if _clear_bdmt_blocks_ambiguous(scan_data):
             detail = (
                 "model returned ambiguous despite clear bluray_title; "
-                "hand-write staging/ready or retry map"
+                "eject / retry map (no user prompt)"
             )
             append_map_log(f"ERROR: MAP_FAILED DISC_ID={disc_id}: {detail}")
             if not background:
@@ -863,12 +1182,9 @@ def run_map_agent(
             emit_map_alerts(disc_id, kind, logger=logger, device=device)
         return code
 
+    # Tool-loop submit already validated; re-validate before write for safety.
     try:
-        model = _validated_manifest(
-            reply.manifest,
-            _json_disc_name(scan_json),
-            scan_data,
-        )
+        model = _validated_manifest(reply.manifest, scan_name, scan_data)
         dest = _write_ready_manifest(model)
     except (ValidationError, ValueError, OSError) as exc:
         append_map_log(f"ERROR: manifest rejected for DISC_ID={disc_id}: {exc}")

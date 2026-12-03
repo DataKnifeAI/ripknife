@@ -1,0 +1,466 @@
+"""OpenRouter tool schemas + deterministic runners for the map agent loop.
+
+The model decides which tools to call and when to submit. Python owns catalog
+lookups, shape classification, prior-manifest reads, and validation. Failures
+return tool errors for another round; exhausted rounds stop (eject), never ask.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ripknife import media_match, tvmaze
+from ripknife.llm import MAP_ACTIONS, MapReply
+
+ManifestValidator = Callable[[dict[str, Any]], None]
+PriorManifestLoader = Callable[[str], list[tuple[str, str]]]
+
+MAP_TOOL_MAX_ROUNDS = 8
+
+TOOL_CLASSIFY = "classify_disc"
+TOOL_TV = "lookup_tv_episodes"
+TOOL_MOVIE = "lookup_movie"
+TOOL_PRIORS = "get_prior_series_manifests"
+TOOL_SUBMIT = "submit_map"
+
+OPENROUTER_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": TOOL_CLASSIFY,
+            "description": (
+                "Classify this disc from scan structure (tv / movie / ambiguous). "
+                "Call this first. Returns required_kind, feature index, episode "
+                "cluster, and fail_closed when the shape cannot be decided."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": TOOL_TV,
+            "description": (
+                "Fetch TVMaze episode names for a season disc. Use only when "
+                "classify_disc says tv. Prefer the returned titles over inventing "
+                "Episode N placeholders."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "show_query": {
+                        "type": "string",
+                        "description": "Show name without season/disc tails",
+                    },
+                    "season": {
+                        "type": "integer",
+                        "description": "Season number (default from disc label)",
+                        "minimum": 1,
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": TOOL_MOVIE,
+            "description": (
+                "Look up Title (Year) via OMDb/TMDb for a movie-shaped disc. "
+                "Also reports animated vs live-action for Anime/Movies vs Movies."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title_query": {
+                        "type": "string",
+                        "description": "Movie title to search",
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": TOOL_PRIORS,
+            "description": (
+                "Load prior same-series manifests already ripped. Continue episode "
+                "numbers after the highest used in this season. Never reuse episode "
+                "titles from role=numbering manifests; other seasons are layout only."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max manifests to return (default 2)",
+                        "minimum": 1,
+                        "maximum": 4,
+                    },
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": TOOL_SUBMIT,
+            "description": (
+                "Finish the map. action=write with a full manifest, or stop / "
+                "ambiguous with manifest null. On validation errors, fix and "
+                "submit again — do not ask a human."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": list(MAP_ACTIONS),
+                    },
+                    "manifest": {
+                        "description": "Full manifest object when action=write",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Short reason when action is stop or ambiguous",
+                    },
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
+
+@dataclass
+class ToolOutcome:
+    """Result of one tool call. ``final`` ends the map loop."""
+
+    payload: dict[str, Any]
+    final: MapReply | None = None
+
+
+@dataclass
+class MapToolSession:
+    """Bound tool runner for one disc map."""
+
+    disc_id: str
+    scan_json: Path
+    meta_json: Path
+    validate_manifest: ManifestValidator | None = None
+    load_priors: PriorManifestLoader | None = None
+    _ctx: media_match.MediaMatchContext | None = field(default=None, init=False, repr=False)
+
+    def classify(self) -> media_match.MediaMatchContext:
+        if self._ctx is None:
+            self._ctx = media_match.build_media_match_context(
+                self.scan_json, self.meta_json
+            )
+        return self._ctx
+
+    def seed_context(self, ctx: media_match.MediaMatchContext) -> None:
+        self._ctx = ctx
+
+    def run(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
+        if name == TOOL_CLASSIFY:
+            return self._classify()
+        if name == TOOL_TV:
+            return self._lookup_tv(arguments)
+        if name == TOOL_MOVIE:
+            return self._lookup_movie(arguments)
+        if name == TOOL_PRIORS:
+            return self._priors(arguments)
+        if name == TOOL_SUBMIT:
+            return self._submit(arguments)
+        return ToolOutcome({"ok": False, "error": f"unknown tool: {name}"})
+
+    def _classify(self) -> ToolOutcome:
+        ctx = self.classify()
+        payload = ctx.to_dict()
+        payload["ok"] = not ctx.fail_closed
+        if ctx.fail_closed:
+            payload["instruction"] = (
+                "Shape is ambiguous with no strong title. Call submit_map with "
+                "action=ambiguous (eject). Do not invent a title."
+            )
+        elif ctx.shape is media_match.DiscShape.TV:
+            payload["instruction"] = (
+                "Map as tv_disc. Call lookup_tv_episodes next, then "
+                "get_prior_series_manifests if multi-disc, then submit_map."
+            )
+        elif ctx.shape is media_match.DiscShape.MOVIE:
+            payload["instruction"] = (
+                "Map as kind movie. Call lookup_movie next, then submit_map "
+                "with the feature title only."
+            )
+        return ToolOutcome(payload)
+
+    def _lookup_tv(self, arguments: dict[str, Any]) -> ToolOutcome:
+        ctx = self.classify()
+        if ctx.shape is media_match.DiscShape.MOVIE:
+            return ToolOutcome(
+                {
+                    "ok": False,
+                    "error": "disc is movie-shaped; use lookup_movie, not TVMaze",
+                }
+            )
+        # TV shape already decided a long title is a play-all or season episode.
+        # Blocking it here leaves no lookup: lookup_movie rejects TV contexts.
+        if (
+            ctx.shape is not media_match.DiscShape.TV
+            and ctx.feature_duration_sec is not None
+            and ctx.feature_duration_sec >= media_match.MOVIE_FEATURE_MIN_SEC
+            and ctx.feature_title_index is not None
+        ):
+            return ToolOutcome(
+                {
+                    "ok": False,
+                    "error": (
+                        "scan has a theatrical-length feature title; "
+                        "map as kind movie (lookup_movie), not TV episodes"
+                    ),
+                    "feature_title_index": ctx.feature_title_index,
+                    "feature_duration_sec": ctx.feature_duration_sec,
+                }
+            )
+        label = ctx.label
+        query = str(arguments.get("show_query") or "").strip()
+        if not query:
+            query = tvmaze.show_query_from_disc_name(label) or label
+        season_raw = arguments.get("season")
+        if isinstance(season_raw, int) and not isinstance(season_raw, bool) and season_raw >= 1:
+            season = season_raw
+        elif isinstance(season_raw, str) and season_raw.strip().isdigit():
+            season = int(season_raw.strip())
+        else:
+            season = (
+                ctx.season
+                or media_match.season_from_label(label)
+                or media_match.season_from_disc_id(self.disc_id)
+                or 1
+            )
+        episodes = tvmaze.fetch_season_episode_names(query, season)
+        ctx.tv_episodes = episodes
+        ctx.season = season
+        return ToolOutcome(
+            {
+                "ok": True,
+                "show_query": query,
+                "season": season,
+                "episodes": [
+                    {"number": number, "name": name} for number, name in episodes
+                ],
+                "count": len(episodes),
+                "instruction": (
+                    "Use these episode names. Continue numbering across discs. "
+                    "If empty, submit_map action=stop — do not invent Episode N."
+                    if not episodes
+                    else "Wire unused episode titles onto this disc's tracks."
+                ),
+            }
+        )
+
+    def _lookup_movie(self, arguments: dict[str, Any]) -> ToolOutcome:
+        ctx = self.classify()
+        if ctx.shape is media_match.DiscShape.TV:
+            return ToolOutcome(
+                {
+                    "ok": False,
+                    "error": "disc is TV-shaped; use lookup_tv_episodes, not movie lookup",
+                }
+            )
+        query = str(arguments.get("title_query") or "").strip()
+        if not query:
+            query = tvmaze.show_query_from_disc_name(ctx.label) or ctx.label
+        hint = media_match.fetch_movie_hint(
+            query, feature_duration_sec=ctx.feature_duration_sec
+        )
+        if hint is None:
+            # Fall back to fingerprint/bdmt already on context
+            if ctx.movie_hint is None:
+                rebuilt = media_match.build_media_match_context(
+                    self.scan_json, self.meta_json
+                )
+                hint = rebuilt.movie_hint
+            else:
+                hint = ctx.movie_hint
+        ctx.movie_hint = hint
+        if hint is None:
+            return ToolOutcome(
+                {
+                    "ok": False,
+                    "error": "no catalog hit; submit_map action=stop rather than invent a title",
+                    "feature_title_index": ctx.feature_title_index,
+                    "feature_duration_sec": ctx.feature_duration_sec,
+                }
+            )
+        nas = (
+            "Anime/Movies library (animated feature)"
+            if hint.animated
+            else "Movies library (live-action)"
+        )
+        return ToolOutcome(
+            {
+                "ok": True,
+                "match": hint.to_dict(),
+                "feature_title_index": ctx.feature_title_index,
+                "feature_duration_sec": ctx.feature_duration_sec,
+                "nas_share_hint": nas,
+                "instruction": (
+                    f"meta.title / filename stem = {hint.display()}. "
+                    f"title_selection fixed at index {ctx.feature_title_index}. "
+                    f"nas.movies true; share → {nas}."
+                ),
+            }
+        )
+
+    def _priors(self, arguments: dict[str, Any]) -> ToolOutcome:
+        limit = arguments.get("limit", 2)
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            limit = 2
+        limit = min(4, limit)
+        if self.load_priors is None:
+            return ToolOutcome({"ok": True, "manifests": [], "count": 0})
+        # Role first, then cap. Path order would otherwise fill the default
+        # limit with earlier seasons and drop this season's numbering file.
+        candidates = list(self.load_priors(self.disc_id))
+        current = media_match.season_from_disc_id(self.disc_id)
+        annotated: list[dict[str, Any]] = []
+        for path, body in candidates:
+            season = media_match.season_from_disc_id(Path(path).stem)
+            numbering = media_match.episode_numbering_season(self.disc_id, Path(path).stem)
+            annotated.append(
+                {
+                    "path": path,
+                    "yaml": body,
+                    "season": season,
+                    "role": "numbering" if numbering else "layout",
+                }
+            )
+        keep = media_match.select_prior_indexes(
+            self.disc_id,
+            [Path(str(item["path"])).stem for item in annotated],
+            limit,
+        )
+        manifests = [annotated[index] for index in keep]
+        roles = {item["role"] for item in manifests}
+        if "layout" in roles and "numbering" not in roles and current is not None:
+            instruction = (
+                "These files are other seasons (layout only). "
+                f"Start season {current} at episode 01. Do not continue their "
+                "episode numbers. Their episode titles may be reused."
+            )
+        elif "layout" in roles and current is not None:
+            instruction = (
+                "Do not reuse episode titles from role=numbering manifests. "
+                f"Continue episode numbers only after the highest already used "
+                f"in season {current}. Manifests with role=layout are other "
+                "seasons — layout references only; their episode titles may be reused."
+            )
+        else:
+            instruction = (
+                "Do not reuse episode titles from these numbering manifests. "
+                "Continue episode numbers after the highest already used."
+            )
+        return ToolOutcome(
+            {
+                "ok": True,
+                "count": len(manifests),
+                "manifests": manifests,
+                "instruction": instruction,
+            }
+        )
+
+    def _submit(self, arguments: dict[str, Any]) -> ToolOutcome:
+        action = arguments.get("action")
+        if not isinstance(action, str) or action not in MAP_ACTIONS:
+            return ToolOutcome(
+                {"ok": False, "error": f"action must be one of {MAP_ACTIONS}"}
+            )
+        reason = arguments.get("reason")
+        if action != "write":
+            note = reason if isinstance(reason, str) else None
+            payload: dict[str, Any] = {"ok": True, "action": action}
+            if note:
+                payload["reason"] = note
+            return ToolOutcome(payload, final=MapReply(action, None, None))
+
+        manifest = arguments.get("manifest")
+        if not isinstance(manifest, dict):
+            return ToolOutcome(
+                {"ok": False, "error": "action=write requires a manifest object"}
+            )
+        ctx = self.classify()
+        kind_err = _kind_matches_shape(manifest, ctx)
+        if kind_err:
+            return ToolOutcome({"ok": False, "error": kind_err})
+        if self.validate_manifest is not None:
+            try:
+                self.validate_manifest(manifest)
+            except (ValueError, TypeError) as exc:
+                return ToolOutcome(
+                    {
+                        "ok": False,
+                        "error": f"validation failed: {exc}",
+                        "instruction": "Fix the manifest and call submit_map again.",
+                    }
+                )
+        return ToolOutcome(
+            {"ok": True, "action": "write"},
+            final=MapReply("write", manifest, None),
+        )
+
+
+def _kind_matches_shape(
+    manifest: dict[str, Any], ctx: media_match.MediaMatchContext
+) -> str | None:
+    kind = manifest.get("kind")
+    if ctx.fail_closed:
+        return "shape fail_closed; submit action=ambiguous, not write"
+    if ctx.required_kind is None:
+        return None
+    if kind != ctx.required_kind:
+        return (
+            f"required kind is {ctx.required_kind} from classify_disc; "
+            f"got {kind!r}"
+        )
+    return None
+
+
+def parse_tool_arguments(raw: str | dict[str, Any] | None) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def tool_loop_system_addon() -> str:
+    return (
+        "\n\nTool loop (required):\n"
+        "- You have tools. Call classify_disc first.\n"
+        "- Then lookup_tv_episodes (TV) or lookup_movie (movie).\n"
+        "- Optionally get_prior_series_manifests for multi-disc TV.\n"
+        "- Finish with submit_map. Python validates; on error, fix and resubmit.\n"
+        "- Never ask a human. If unsure after tools, submit_map action=stop "
+        "or ambiguous (eject). Do not invent titles or Episode N placeholders.\n"
+        "- Do not return a bare JSON object in content while tools are available; "
+        "use submit_map.\n"
+    )

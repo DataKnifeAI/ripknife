@@ -362,6 +362,38 @@ def validate_tv_tracks(
     return issues
 
 
+_TV_EPISODE_DURATION_TOLERANCE_SEC = 60
+_TV_EPISODE_CLUSTER_MIN = 3
+
+
+def _tv_episode_cluster_indices(
+    titles: dict[int, TitleInfo],
+    *,
+    min_episode_sec: int,
+) -> frozenset[int]:
+    """Near-equal long titles on a TV disc (exact duration not required)."""
+    candidates = {
+        idx: info
+        for idx, info in titles.items()
+        if info.duration_sec >= min_episode_sec
+    }
+    if len(candidates) < _TV_EPISODE_CLUSTER_MIN:
+        return frozenset()
+    best: list[int] = []
+    for info in candidates.values():
+        center = info.duration_sec
+        group = [
+            idx
+            for idx, other in candidates.items()
+            if abs(other.duration_sec - center) <= _TV_EPISODE_DURATION_TOLERANCE_SEC
+        ]
+        if len(group) > len(best):
+            best = group
+    if len(best) < _TV_EPISODE_CLUSTER_MIN:
+        return frozenset()
+    return frozenset(best)
+
+
 def dominant_episode_titles_missing(
     manifest: TvDiscManifest,
     scan_data: dict | ScanResult,
@@ -371,15 +403,34 @@ def dominant_episode_titles_missing(
     A TV disc with several equal-length titles is an episode set. The duration
     outlier is the play-all. Chapter extracts from that play-all are a different
     layout and are not checked here.
+
+    Uses obfuscation clusters when present; otherwise a looser TV cluster so
+    near-equal episode lengths (e.g. 1420s vs 1450s) still require every
+    episode playlist to be mapped.
     """
     if any(track.extract_chapter or track.split for track in manifest.tracks):
         return []
     titles = _resolve_titles(scan_data)
     summary = analyze_obfuscation(titles)
-    if not summary.detected:
-        return []
+    if summary.detected:
+        cluster = summary.cluster_indices
+    else:
+        # ``0`` is a deliberate floor (shorts); only None means default.
+        min_episode_sec = (
+            _MIN_EPISODE_SEC
+            if manifest.meta.min_episode_sec is None
+            else manifest.meta.min_episode_sec
+        )
+        cluster = _tv_episode_cluster_indices(
+            titles, min_episode_sec=min_episode_sec
+        )
+        if not cluster:
+            return []
     tracked = {track.makemkv_title for track in manifest.tracks}
-    return sorted(idx for idx in summary.cluster_indices if idx not in tracked)
+    skipped = {entry.makemkv_title for entry in manifest.skips}
+    return sorted(
+        idx for idx in cluster if idx not in tracked and idx not in skipped
+    )
 
 
 def _movie_title_index(manifest: MovieManifest, titles: dict[int, TitleInfo]) -> int | None:

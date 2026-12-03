@@ -85,9 +85,74 @@ def test_retry_config_default_is_one_retry() -> None:
 
 
 def test_tv_disc_requires_season_dir() -> None:
-    data = _minimal_tv_manifest(output={})
+    data = _minimal_tv_manifest(
+        meta={"id": "test-disc", "show": "   ", "season": 1},
+        output={},
+    )
     with pytest.raises(ValidationError, match="season_dir"):
         TvDiscManifest.model_validate(data)
+
+
+
+def test_movie_map_reply_fills_title_from_disc_name() -> None:
+    manifest = MovieManifest.model_validate(
+        {
+            "kind": "movie",
+            "meta": {
+                "id": "sinbad-legend-of-the-seven-seas",
+                "disc_name": "Sinbad: Legend of the Seven Seas",
+            },
+            "output": {"dir": "Movies", "filename": "Sinbad - Legend of the Seven Seas (2003).mkv"},
+            "nas": {"share": "/mnt/tn-sas/Anime/Movies", "movies": True},
+            "title_selection": {"mode": "fixed", "title": 1},
+        }
+    )
+    assert manifest.meta.title == "Sinbad - Legend of the Seven Seas"
+
+
+def test_tv_map_reply_fills_season_dir_from_show() -> None:
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "example-anime-s1-d1", "show": "Example Anime", "season": 1},
+            "output": {},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 0, "episode": "01", "title": "Start"},
+            ],
+        }
+    )
+    assert manifest.output.season_dir == "Example Anime/Season 1"
+
+
+def test_tv_map_reply_fills_season_dir_from_string_season() -> None:
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {
+                "id": "example-anime-s1-d1",
+                "show": "Example Anime",
+                "season": "1",
+            },
+            "output": {},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 0, "episode": "01", "title": "Start"},
+            ],
+        }
+    )
+    assert manifest.meta.season == 1
+    assert manifest.output.season_dir == "Example Anime/Season 1"
+
+
+def test_movie_map_reply_skips_generic_disc_name_as_title() -> None:
+    with pytest.raises(ValidationError):
+        MovieManifest.model_validate(
+            {
+                "kind": "movie",
+                "meta": {"id": "unknown", "disc_name": "DVD_VIDEO"},
+                "output": {"dir": "Movies"},
+                "title_selection": {"mode": "fixed", "title": 0},
+            }
+        )
 
 
 def test_tv_track_requires_episode_and_title() -> None:

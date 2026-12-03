@@ -31,6 +31,20 @@ def test_agent_output_log_path_uses_disc_id() -> None:
     )
 
 
+def _movie_shaped_scan() -> dict:
+    return {
+        "disc_name": "TEST",
+        "titles": [
+            {"index": 0, "duration_sec": 200},
+            {"index": 1, "duration_sec": 6000},
+        ],
+        "identification": {
+            "bluray_title": "Test Film",
+            "feature_duration_sec": 6000,
+        },
+    }
+
+
 def test_background_run_calls_openrouter_not_agent(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -40,7 +54,7 @@ def test_background_run_calls_openrouter_not_agent(
     log_root = _patch_map_paths(monkeypatch, tmp_path)
     scan_json = tmp_path / "staging" / "pending" / "test-disc.scan.json"
     scan_json.parent.mkdir(parents=True)
-    scan_json.write_text('{"disc_name": "TEST", "titles": []}', encoding="utf-8")
+    scan_json.write_text(json.dumps(_movie_shaped_scan()), encoding="utf-8")
 
     def boom(*args, **kwargs):
         raise AssertionError(f"subprocess started: {args!r} {kwargs!r}")
@@ -65,7 +79,7 @@ def test_background_run_calls_openrouter_not_agent(
             def __exit__(self, *_exc: object) -> None:
                 return None
 
-        assert timeout == llm.MAP_HTTP_TIMEOUT_SEC
+        assert timeout == llm.MAP_TOOL_ROUND_TIMEOUT_SEC
         return _Resp()
 
     rc = map_agent.run_map_agent(
@@ -76,12 +90,14 @@ def test_background_run_calls_openrouter_not_agent(
         opener=opener,
     )
     assert rc == 1
-    assert len(captured) == 1
+    assert len(captured) >= 1
     assert captured[0].get_full_url() == llm.OPENROUTER_CHAT_URL
     sent = json.loads(captured[0].data.decode("utf-8"))
     assert sent["model"] == llm.DEFAULT_MAP_MODEL
     assert sent["model"] == "deepseek/deepseek-v3.2"
+    assert "tools" in sent
     assert "--force" not in sent["messages"][0]["content"]
+    assert "classify_disc" in sent["messages"][0]["content"]
     assert not (tmp_path / "staging" / "ready" / "test-disc.yaml").exists()
     agent_log = log_root / "map-test-disc.log"
     assert "action=stop" in agent_log.read_text(encoding="utf-8")
@@ -431,7 +447,7 @@ def test_map_reads_openrouter_key_from_dotenv(
     (tmp_path / ".env").write_text("OPENROUTER_API_KEY=test-openrouter-key\n", encoding="utf-8")
     scan_json = tmp_path / "staging" / "pending" / "test-disc.scan.json"
     scan_json.parent.mkdir(parents=True)
-    scan_json.write_text('{"disc_name": "TEST", "titles": []}', encoding="utf-8")
+    scan_json.write_text(json.dumps(_movie_shaped_scan()), encoding="utf-8")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     captured: list[object] = []
 
@@ -602,6 +618,208 @@ def test_series_prefix_strips_season_disc() -> None:
     assert map_agent.series_prefix("example-show-s4-d1") == "example-show"
     assert map_agent.series_prefix("example-show-s3-d1") == "example-show"
     assert map_agent.series_prefix("example-movie-1983") == "example-movie-1983"
+    assert map_agent.series_prefix("dan-da-dan-season-one-disc-two") == "dan-da-dan"
+    assert map_agent.series_prefix("dan-da-dan-season-one-disc-one") == "dan-da-dan"
+
+
+
+
+def test_episode_guide_skipped_for_movie_feature(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "the-bad-guys.scan.json"
+    meta = pending / "the-bad-guys.meta.json"
+    payload = {
+        "disc_name": "The Bad Guys",
+        "titles": [
+            {"index": 0, "duration_sec": 330, "name": "x"},
+            {"index": 1, "duration_sec": 6007, "name": "x"},
+            {"index": 2, "duration_sec": 416, "name": "x"},
+        ],
+        "identification": {
+            "bluray_title": "The Bad Guys",
+            "feature_duration_sec": 6007,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text(json.dumps({"id": "the-bad-guys", "disc_name": "The Bad Guys"}), encoding="utf-8")
+    assert map_agent._should_attach_episode_guide(scan, meta) is False
+    assert map_agent._episode_guide_prompt_block(scan, meta) == ""
+
+
+def test_episode_guide_attached_for_season_disc_label(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "show.scan.json"
+    meta = pending / "show.meta.json"
+    scan.write_text(
+        json.dumps(
+            {
+                "disc_name": "Show: Season One - Disc Two",
+                "identification": {"bluray_title": "Show: Season One - Disc Two"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    meta.write_text("{}", encoding="utf-8")
+    calls: list[tuple[str, int]] = []
+
+    def fake_fetch(query: str, season: int, **_k):
+        calls.append((query, season))
+        return [(7, "Ep Seven")]
+
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names", fake_fetch
+    )
+    block = map_agent._episode_guide_prompt_block(scan, meta)
+    assert calls == [("Show", 1)]
+    assert "07. Ep Seven" in block
+
+
+def test_validated_manifest_rejects_tv_skipping_movie_feature() -> None:
+    scan = {
+        "disc_name": "The Bad Guys",
+        "titles": [
+            {"index": 0, "duration_sec": 330},
+            {"index": 1, "duration_sec": 6007},
+        ],
+        "identification": {"feature_duration_sec": 6007},
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "the-bad-guys",
+            "disc_name": "The Bad Guys",
+            "show": "The Bad Guys",
+            "season": 1,
+        },
+        "output": {"season_dir": "The Bad Guys/Season 1"},
+        "nas": {"share": "/mnt/tn-sas/Anime/The Bad Guys"},
+        "tracks": [
+            {"slot": 1, "makemkv_title": 0, "episode": "01", "title": "Extra"},
+        ],
+    }
+    with pytest.raises(ValueError, match="kind movie"):
+        map_agent._validated_manifest(raw, "The Bad Guys", scan)
+
+
+def test_validated_manifest_allows_skipping_tv_play_all() -> None:
+    """A play-all playlist is not a theatrical feature. Mapping the episodes is valid."""
+    scan = {
+        "disc_name": "Example Show",
+        "titles": [
+            {"index": 0, "duration_sec": 8640},
+            *[{"index": idx, "duration_sec": 1440} for idx in range(1, 7)],
+        ],
+        "identification": {"feature_duration_sec": 8640},
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "example-show-s1-d1",
+            "disc_name": "Example Show",
+            "show": "Example Show",
+            "season": 1,
+        },
+        "output": {"season_dir": "Example Show/Season 1"},
+        "tracks": [
+            {
+                "slot": idx,
+                "makemkv_title": idx,
+                "episode": f"{idx:02d}",
+                "title": f"Story {idx}",
+            }
+            for idx in range(1, 7)
+        ],
+    }
+    model = map_agent._validated_manifest(raw, "Example Show", scan)
+    assert model.kind == "tv_disc"
+
+
+def test_prior_titles_stay_inside_the_current_season(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    (done / "cr-season-scope-show-s1-d1.yaml").write_text(
+        "kind: tv_disc\ntracks:\n- title: Home\n",
+        encoding="utf-8",
+    )
+    (done / "cr-season-scope-show-s2-d1.yaml").write_text(
+        "kind: tv_disc\ntracks:\n- title: Away\n",
+        encoding="utf-8",
+    )
+    season_two = map_agent._prior_series_episode_titles("cr-season-scope-show-s2-d2")
+    assert season_two == {"away"}
+    season_one = map_agent._prior_series_episode_titles("cr-season-scope-show-s1-d2")
+    assert season_one == {"home"}
+
+
+def test_prior_prompt_does_not_continue_other_seasons(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    (done / "cr-season-scope-show-s1-d1.yaml").write_text(
+        "kind: tv_disc\ntracks:\n- episode: '12'\n  title: Home\n",
+        encoding="utf-8",
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "cr-season-scope-show-s2-d1.scan.json"
+    scan.write_text("{}", encoding="utf-8")
+    ready = tmp_path / "staging" / "ready" / "cr-season-scope-show-s2-d1.yaml"
+    legacy = map_agent._prompt_with_disc(
+        "cr-season-scope-show-s2-d1", scan, ready, tool_loop=False
+    )
+    assert "layout only" in legacy
+    assert "episode 01" in legacy
+    assert "highest already used" not in legacy
+    assert "may be reused" in legacy
+    assert "do not reuse their episode titles" not in legacy.casefold()
+
+
+def test_prompt_with_disc_tool_loop_defers_priors_to_tool(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    prior = done / "dan-da-dan-season-one-disc-one.yaml"
+    prior.write_text(
+        "kind: tv_disc\nmeta:\n  show: DAN DA DAN\ntracks:\n"
+        "- episode: '06'\n  title: A Dangerous Woman Arrives\n",
+        encoding="utf-8",
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "dan-da-dan-season-one-disc-two.scan.json"
+    scan.write_text('{"disc_name": "DAN DA DAN: Season One - Disc Two"}', encoding="utf-8")
+    ready = tmp_path / "staging" / "ready" / "dan-da-dan-season-one-disc-two.yaml"
+    prompt = map_agent._prompt_with_disc(
+        "dan-da-dan-season-one-disc-two", scan, ready, tool_loop=True
+    )
+    assert "get_prior_series_manifests" in prompt
+    assert "A Dangerous Woman Arrives" not in prompt
+    rows = map_agent._prior_manifest_rows("dan-da-dan-season-one-disc-two")
+    assert rows
+    assert "A Dangerous Woman Arrives" in rows[0][1]
+    legacy = map_agent._prompt_with_disc(
+        "dan-da-dan-season-one-disc-two", scan, ready, tool_loop=False
+    )
+    assert "Prior same-series manifests" in legacy
+    assert "A Dangerous Woman Arrives" in legacy
+    assert str(prior) in legacy
+    assert "highest already used" in legacy
+    assert "layout only" not in legacy
 
 
 def test_find_similar_series_manifests_does_not_copy(
@@ -622,6 +840,27 @@ def test_find_similar_series_manifests_does_not_copy(
     assert prior in hits
     assert not (ready / "example-show-s4-d1.yaml").exists()
     assert list(ready.glob("*.yaml")) == []
+
+
+def test_prior_rows_keep_current_season_under_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    for name, title in (
+        ("cr-season-scope-show-s1-d1.yaml", "Home"),
+        ("cr-season-scope-show-s1-d2.yaml", "Away"),
+        ("cr-season-scope-show-s2-d1.yaml", "Start"),
+    ):
+        (done / name).write_text(
+            f"kind: tv_disc\ntracks:\n- title: {title}\n",
+            encoding="utf-8",
+        )
+    rows = map_agent._prior_manifest_rows("cr-season-scope-show-s2-d2", limit=2)
+    stems = [Path(path).stem for path, _body in rows]
+    assert "cr-season-scope-show-s2-d1" in stems
+    assert len(rows) == 2
 
 
 def test_format_map_alert_mentions_recovery_and_similar() -> None:
