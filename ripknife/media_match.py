@@ -19,7 +19,10 @@ from ripknife import identify, tvmaze
 from ripknife.makemkv import TitleInfo
 from ripknife.title_verify import _MIN_EPISODE_SEC, _tv_episode_cluster_indices
 
-MOVIE_FEATURE_MIN_SEC = 5400  # 90m theatrical floor
+MOVIE_FEATURE_MIN_SEC = 4800  # 80m theatrical floor (matches models movie defaults)
+# Near-equal titles at or above this are multiple features, not episodes.
+# Independent of MOVIE_FEATURE_MIN_SEC so an 80–89m season set stays a cluster.
+EPISODE_CLUSTER_MAX_SEC = 5400
 # Season packaging only — bare "Disc One" / "Vol 2" is multi-disc movie, not TV.
 _SEASON_PACKAGING_RE = re.compile(
     r"\b(?:season|series|cour)\b",
@@ -241,7 +244,7 @@ def tv_episode_cluster(scan: dict[str, Any]) -> tuple[int, ...]:
     cluster = _tv_episode_cluster_indices(titles, min_episode_sec=_MIN_EPISODE_SEC)
     if cluster:
         durs = [titles[i].duration_sec for i in cluster]
-        if min(durs) >= MOVIE_FEATURE_MIN_SEC:
+        if min(durs) >= EPISODE_CLUSTER_MAX_SEC:
             return ()
     return tuple(sorted(cluster))
 
@@ -298,6 +301,10 @@ def classify_disc_shape(
     # Play-all of an episode cluster is TV even when the label omits "Season".
     # Duration alone cannot separate that playlist from a theatrical feature.
     if feature_is_episode_play_all(scan, feature, cluster):
+        return DiscShape.TV
+    # The long title is one episode in a near-equal set, including 80–89m
+    # episodes. A theatrical feature is not part of the shorter-extras cluster.
+    if feat_idx is not None and feat_idx in cluster:
         return DiscShape.TV
     # Theatrical feature on a non-season disc wins over short "episode-like"
     # extras (Turbo BD: ~95m feature + bonus shorts + ~61m pack). TVMaze
