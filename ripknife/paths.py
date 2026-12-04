@@ -44,13 +44,17 @@ def _install_dotenv() -> dict[str, str]:
 
 
 def config_search_dirs() -> list[Path]:
-    """Personal config directory first, then the tracked ``configs/`` tree."""
+    """Personal config directory first, then the tracked ``configs/`` tree.
+
+    Process ``RIPKNIFE_CONFIG_DIR`` only. Install ``.env`` is not consulted
+    here: that file can name a different ``RIPKNIFE_ROOT`` than the watcher
+    already started with, and manifests would land in another staging tree.
+    """
     dirs: list[Path] = []
-    raw = os.environ.get("RIPKNIFE_CONFIG_DIR", "").strip()
-    if not raw:
-        raw = _install_dotenv().get("RIPKNIFE_CONFIG_DIR", "").strip()
-    if raw:
-        dirs.append(Path(raw))
+    if "RIPKNIFE_CONFIG_DIR" in os.environ:
+        raw = os.environ["RIPKNIFE_CONFIG_DIR"].strip()
+        if raw:
+            dirs.append(Path(raw))
     else:
         sibling = INSTALL_ROOT.parent / "ripknife-configs"
         if sibling.is_dir():
@@ -142,12 +146,36 @@ def is_placeholder_library_path(value: str | Path | None) -> bool:
     )
 
 
+def _nas_site_values() -> dict[str, str]:
+    """Site values for placeholder NAS roots only.
+
+    Prefer the site already visible to this process (``RIPKNIFE_SITE``,
+    ``RIPKNIFE_CONFIG_DIR``, or a sibling checkout). When none of those exist,
+    read ``RIPKNIFE_CONFIG_DIR`` from the install ``.env``. That lookup does
+    not change ``ROOT`` or staging.
+    """
+    site = _site_values()
+    if (
+        site
+        or os.environ.get("RIPKNIFE_SITE", "").strip()
+        or "RIPKNIFE_CONFIG_DIR" in os.environ
+    ):
+        return site
+    raw = _install_dotenv().get("RIPKNIFE_CONFIG_DIR", "").strip()
+    if not raw:
+        return site
+    site_path = Path(raw) / "site.env"
+    if site_path.is_file():
+        return _read_env_file(site_path)
+    return site
+
+
 def _nas_roots_for_rewrite() -> tuple[Path, Path, Path, Path]:
     """NAS roots for placeholder rewrite.
 
-    Prefer the module-level paths (tests monkeypatch these). When those are
-    still docs placeholders — typical for a PREFIX install without process
-    env — resolve again from site.env / install ``.env``.
+    Prefer the module-level paths (tests monkeypatch these). Re-resolve only
+    roots that are still docs placeholders — typical for a PREFIX install
+    without process env — from site.env / install ``.env``.
     """
     anime, shows, movies, nas = ANIME_NAS, SHOWS_NAS, MOVIES_NAS, NAS_SHARE
     if not (
@@ -157,12 +185,18 @@ def _nas_roots_for_rewrite() -> tuple[Path, Path, Path, Path]:
         or is_placeholder_library_path(nas)
     ):
         return anime, shows, movies, nas
-    site = _site_values()
+    site = _nas_site_values()
+
+    def resolve(env_key: str, current: Path) -> Path:
+        if is_placeholder_library_path(current):
+            return Path(_pick(env_key, str(current), site))
+        return current
+
     return (
-        Path(_pick("RIPKNIFE_ANIME_NAS", str(anime), site)),
-        Path(_pick("RIPKNIFE_SHOWS_NAS", str(shows), site)),
-        Path(_pick("RIPKNIFE_MOVIES_NAS", str(movies), site)),
-        Path(_pick("RIPKNIFE_NAS", str(nas), site)),
+        resolve("RIPKNIFE_ANIME_NAS", anime),
+        resolve("RIPKNIFE_SHOWS_NAS", shows),
+        resolve("RIPKNIFE_MOVIES_NAS", movies),
+        resolve("RIPKNIFE_NAS", nas),
     )
 
 
