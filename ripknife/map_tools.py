@@ -119,8 +119,10 @@ OPENROUTER_TOOLS: list[dict[str, Any]] = [
             "name": TOOL_SUBMIT,
             "description": (
                 "Finish the map. action=write with a full manifest, or stop / "
-                "ambiguous with manifest null. On validation errors, fix and "
-                "submit again — do not ask a human."
+                "ambiguous with manifest null. ambiguous is only valid when "
+                "classify_disc fail_closed is true (no strong title). A clear "
+                "bluray_title / fingerprint must use write. On validation "
+                "errors, fix and submit again — do not ask a human."
             ),
             "parameters": {
                 "type": "object",
@@ -389,6 +391,22 @@ class MapToolSession:
                 {"ok": False, "error": f"action must be one of {MAP_ACTIONS}"}
             )
         reason = arguments.get("reason")
+        ctx = self.classify()
+        if action == "ambiguous":
+            blocked = _ambiguous_blocked(self.scan_json, ctx)
+            if blocked is not None:
+                error, clear_title = blocked
+                return ToolOutcome(
+                    {
+                        "ok": False,
+                        "error": error,
+                        "instruction": (
+                            "Call submit_map action=write with kind matching "
+                            f"required_kind={ctx.required_kind!r} and "
+                            f"meta.title={clear_title!r} from identification."
+                        ),
+                    }
+                )
         if action != "write":
             note = reason if isinstance(reason, str) else None
             payload: dict[str, Any] = {"ok": True, "action": action}
@@ -401,7 +419,6 @@ class MapToolSession:
             return ToolOutcome(
                 {"ok": False, "error": "action=write requires a manifest object"}
             )
-        ctx = self.classify()
         kind_err = _kind_matches_shape(manifest, ctx)
         if kind_err:
             return ToolOutcome({"ok": False, "error": kind_err})
@@ -438,6 +455,29 @@ def _kind_matches_shape(
     return None
 
 
+def _ambiguous_blocked(
+    scan_json: Path, ctx: media_match.MediaMatchContext
+) -> tuple[str, str] | None:
+    """Reject model ambiguous when the disc already has a clear title.
+
+    Returns ``(error, clear_title)`` when blocked.
+    """
+    if ctx.fail_closed:
+        return None
+    try:
+        scan = media_match.load_scan_dict(scan_json)
+    except (OSError, TypeError, ValueError):
+        scan = {}
+    clear_title = media_match.clear_identification_title(scan)
+    if clear_title is None:
+        return None
+    return (
+        "action=ambiguous rejected: identification has a clear bluray_title or "
+        "fingerprint_title and is not marked ambiguous. Use action=write.",
+        clear_title,
+    )
+
+
 def parse_tool_arguments(raw: str | dict[str, Any] | None) -> dict[str, Any]:
     if isinstance(raw, dict):
         return raw
@@ -458,7 +498,10 @@ def tool_loop_system_addon() -> str:
         "- Optionally get_prior_series_manifests for multi-disc TV.\n"
         "- Finish with submit_map. Python validates; on error, fix and resubmit.\n"
         "- Never ask a human. If unsure after tools, submit_map action=stop "
-        "or ambiguous (eject). Do not invent titles or Episode N placeholders.\n"
+        "(or ambiguous only when classify_disc fail_closed is true). Do not "
+        "invent titles or Episode N placeholders.\n"
+        "- Never submit_map action=ambiguous when bluray_title or "
+        "fingerprint_title is set — write the manifest instead.\n"
         "- Do not return a bare JSON object in content while tools are available; "
         "use submit_map.\n"
     )

@@ -5,6 +5,16 @@ alwaysApply: true
 
 # Ripknife agent workflow
 
+## Fix scripts, do not hand-patch runtime
+
+When map, rip, watchers, or other Ripknife scripts fail (wrong kind, false `ambiguous`, placeholder `nas.share`, bad title selection, etc.):
+
+1. **Fix the tool code** (and tests) under `ripknife/`, `scripts/`, `tests/` when the failure is a script defect. An operational cause (full output filesystem, missing disc, drive busy) is resolved in place and does not require a code change.
+2. Sync the live install so a code fix is picked up. Restart it only when no rip is active. If a rip is running, defer the restart until the rip completes.
+3. Wait until the watcher is idle or has shut down cleanly (shutdown writes `*.resume.json` for a claimed rip). Leave a `*.yaml.claimed-*` file and its resume sidecar while that rip still owns them. Then clear only stale job state (bad ready manifest, abandoned claim, partial output) and **retry the automated path**.
+
+Do **not** hand-write or hand-edit `staging/ready/*.yaml`, force NAS paths, or otherwise bypass the agent just to get one disc through — unless the user explicitly asks for a one-off operator patch. Manual YAML is for true unblock-after-tools-exhausted cases the user requests, not the default recovery.
+
 ## Commit tool changes
 
 When you update Ripknife (code under `ripknife/`, `scripts/`, `tests/`, `Makefile`, `configs/`, `skills/`, or other tracked repo files), **commit to git as part of the workflow**. Do not leave substantial tool changes uncommitted unless the user explicitly says not to commit.
