@@ -195,6 +195,55 @@ def test_session_submit_stop(tmp_path: Path) -> None:
     assert out.final.action == "stop"
 
 
+def test_session_submit_rejects_ambiguous_with_clear_title(tmp_path: Path) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    session.run(map_tools.TOOL_CLASSIFY, {})
+    out = session.run(
+        map_tools.TOOL_SUBMIT,
+        {"action": "ambiguous", "reason": "unsure year"},
+    )
+    assert out.final is None
+    assert out.payload["ok"] is False
+    assert "ambiguous rejected" in out.payload["error"]
+    assert "action=write" in out.payload["instruction"]
+    assert "meta.title='The Bad Guys'" in out.payload["instruction"]
+    assert "BDROM" not in out.payload["instruction"]
+
+
+def test_session_submit_allows_ambiguous_when_fail_closed(tmp_path: Path) -> None:
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "mystery.scan.json"
+    meta = pending / "mystery.meta.json"
+    payload = {
+        "disc_name": "BDROM",
+        "titles": [
+            {"index": 0, "duration_sec": 3600},
+            {"index": 1, "duration_sec": 3500},
+            {"index": 2, "duration_sec": 1200},
+        ],
+        "identification": {
+            "is_generic_label": True,
+            "bluray_title": None,
+            "feature_duration_sec": 3600,
+            "ambiguous": False,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession("mystery", scan, meta)
+    ctx = session.classify()
+    assert ctx.fail_closed is True
+    out = session.run(
+        map_tools.TOOL_SUBMIT,
+        {"action": "ambiguous", "reason": "cannot classify"},
+    )
+    assert out.final is not None
+    assert out.final.action == "ambiguous"
+    assert out.payload["ok"] is True
+
+
 def test_request_map_with_tools_loop(tmp_path: Path) -> None:
     scan, meta = _scan_movie(tmp_path)
     session = map_tools.MapToolSession("the-bad-guys", scan, meta)

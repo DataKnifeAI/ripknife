@@ -38,13 +38,19 @@ def _read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def _install_dotenv() -> dict[str, str]:
+    """Values from the install-root ``.env`` (systemd EnvironmentFile source)."""
+    return _read_env_file(INSTALL_ROOT / ".env")
+
+
 def config_search_dirs() -> list[Path]:
     """Personal config directory first, then the tracked ``configs/`` tree."""
     dirs: list[Path] = []
-    if "RIPKNIFE_CONFIG_DIR" in os.environ:
-        raw = os.environ["RIPKNIFE_CONFIG_DIR"].strip()
-        if raw:
-            dirs.append(Path(raw))
+    raw = os.environ.get("RIPKNIFE_CONFIG_DIR", "").strip()
+    if not raw:
+        raw = _install_dotenv().get("RIPKNIFE_CONFIG_DIR", "").strip()
+    if raw:
+        dirs.append(Path(raw))
     else:
         sibling = INSTALL_ROOT.parent / "ripknife-configs"
         if sibling.is_dir():
@@ -136,6 +142,30 @@ def is_placeholder_library_path(value: str | Path | None) -> bool:
     )
 
 
+def _nas_roots_for_rewrite() -> tuple[Path, Path, Path, Path]:
+    """NAS roots for placeholder rewrite.
+
+    Prefer the module-level paths (tests monkeypatch these). When those are
+    still docs placeholders — typical for a PREFIX install without process
+    env — resolve again from site.env / install ``.env``.
+    """
+    anime, shows, movies, nas = ANIME_NAS, SHOWS_NAS, MOVIES_NAS, NAS_SHARE
+    if not (
+        is_placeholder_library_path(anime)
+        or is_placeholder_library_path(shows)
+        or is_placeholder_library_path(movies)
+        or is_placeholder_library_path(nas)
+    ):
+        return anime, shows, movies, nas
+    site = _site_values()
+    return (
+        Path(_pick("RIPKNIFE_ANIME_NAS", str(anime), site)),
+        Path(_pick("RIPKNIFE_SHOWS_NAS", str(shows), site)),
+        Path(_pick("RIPKNIFE_MOVIES_NAS", str(movies), site)),
+        Path(_pick("RIPKNIFE_NAS", str(nas), site)),
+    )
+
+
 def rewrite_placeholder_nas_share(share: str | None) -> str | None:
     """Map skill/docs ``/path/to/library/...`` paths onto real site roots.
 
@@ -147,24 +177,25 @@ def rewrite_placeholder_nas_share(share: str | None) -> str | None:
         return share
     text = str(share).strip().rstrip("/")
     suffix = text[len(_PLACEHOLDER_LIBRARY_PREFIX) :].lstrip("/")
+    anime, shows, movies, nas = _nas_roots_for_rewrite()
     if not suffix:
-        return str(NAS_SHARE)
+        return str(nas)
     parts = Path(suffix).parts
     if parts[:2] == ("Anime", "Movies"):
-        return str(ANIME_NAS.joinpath("Movies", *parts[2:]))
+        return str(anime.joinpath("Movies", *parts[2:]))
     if parts and parts[0] == "Anime":
         if len(parts) == 1:
-            return str(ANIME_NAS)
-        return str(ANIME_NAS.joinpath(*parts[1:]))
+            return str(anime)
+        return str(anime.joinpath(*parts[1:]))
     if parts and parts[0] == "Shows":
         if len(parts) == 1:
-            return str(SHOWS_NAS)
-        return str(SHOWS_NAS.joinpath(*parts[1:]))
+            return str(shows)
+        return str(shows.joinpath(*parts[1:]))
     if parts and parts[0] == "Movies":
         if len(parts) == 1:
-            return str(MOVIES_NAS)
-        return str(MOVIES_NAS.joinpath(*parts[1:]))
-    return str(NAS_SHARE)
+            return str(movies)
+        return str(movies.joinpath(*parts[1:]))
+    return str(nas)
 
 
 def ensure_tmp_root() -> Path:

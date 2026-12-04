@@ -307,14 +307,7 @@ def ambiguous_reason_from_scan(scan_json: Path | None) -> str | None:
 
 def _clear_bdmt_blocks_ambiguous(scan_data: dict[str, Any]) -> bool:
     """True when a clear bdmt/fingerprint title means film-collision ambiguous is wrong."""
-    ident = scan_data.get("identification")
-    if not isinstance(ident, dict) or ident.get("ambiguous"):
-        return False
-    for key in ("fingerprint_title", "bluray_title"):
-        value = ident.get(key)
-        if isinstance(value, str) and value.strip():
-            return True
-    return False
+    return media_match.clear_title_blocks_ambiguous(scan_data)
 
 
 def _quarantine_ambiguous_yaml(

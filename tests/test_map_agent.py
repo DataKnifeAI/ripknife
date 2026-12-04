@@ -478,7 +478,9 @@ def test_run_map_agent_rejects_ambiguous_when_bdmt_clear(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Clear season bdmt titles are not film-collision ambiguous."""
+    """Clear season bdmt titles are not film-collision ambiguous (post-tool safety net)."""
+    from ripknife import llm
+
     log_root = _patch_map_paths(monkeypatch, tmp_path)
     (tmp_path / ".env").write_text("OPENROUTER_API_KEY=test-openrouter-key\n", encoding="utf-8")
     scan_json = tmp_path / "staging" / "pending" / "season-disc.scan.json"
@@ -503,30 +505,18 @@ def test_run_map_agent_rejects_ambiguous_when_bdmt_clear(
         return ["alert"]
 
     monkeypatch.setattr(map_agent, "emit_map_alerts", _alert)
-
-    def opener(_req, timeout=None):
-        body = json.dumps(
-            {"choices": [{"message": {"content": '{"action":"ambiguous","manifest":null}'}}]}
-        ).encode()
-
-        class _Resp:
-            def read(self) -> bytes:
-                return body
-
-            def __enter__(self) -> _Resp:
-                return self
-
-            def __exit__(self, *_exc: object) -> None:
-                return None
-
-        return _Resp()
+    monkeypatch.setattr(
+        map_agent.llm,
+        "request_map_with_tools",
+        lambda *_a, **_k: llm.MapReply("ambiguous", None, None),
+    )
 
     rc = map_agent.run_map_agent(
         "season-disc",
         scan_json,
         background=False,
         env={},
-        opener=opener,
+        opener=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no HTTP")),
         device="dev:/dev/sr0",
     )
     assert rc == 1

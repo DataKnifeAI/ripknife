@@ -431,6 +431,25 @@ def fetch_movie_hint(
     return ranked[0] if ranked else None
 
 
+def clear_identification_title(scan: dict[str, Any]) -> str | None:
+    """Return bluray/fingerprint title that blocks false ambiguous, else None."""
+    ident = scan.get("identification")
+    if not isinstance(ident, dict) or ident.get("ambiguous"):
+        return None
+    for key in ("fingerprint_title", "bluray_title"):
+        value = ident.get(key)
+        if isinstance(value, str) and value.strip():
+            if key == "bluray_title" and identify.is_generic_disc_name(value):
+                continue
+            return value.strip()
+    return None
+
+
+def clear_title_blocks_ambiguous(scan: dict[str, Any]) -> bool:
+    """True when a clear bdmt/fingerprint title means film-collision ambiguous is wrong."""
+    return clear_identification_title(scan) is not None
+
+
 def build_media_match_context(
     scan_json: Path,
     meta_json: Path | None = None,

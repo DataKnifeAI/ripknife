@@ -51,6 +51,38 @@ def test_prepare_manifest_rewrites_placeholder_share(
     assert prepared["nas"]["share"] == "/mnt/real/Anime/Movies"
 
 
+def test_rewrite_uses_site_via_install_dotenv(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """PREFIX installs often leave module NAS roots as placeholders until .env."""
+    personal = tmp_path / "configs"
+    personal.mkdir()
+    (personal / "site.env").write_text(
+        "RIPKNIFE_ANIME_NAS=/mnt/tn-sas/Anime\n"
+        "RIPKNIFE_MOVIES_NAS=/mnt/tn-sas/Movies\n"
+        "RIPKNIFE_SHOWS_NAS=/mnt/tn-sas/Shows\n",
+        encoding="utf-8",
+    )
+    install = tmp_path / "install"
+    install.mkdir()
+    (install / ".env").write_text(
+        f"RIPKNIFE_CONFIG_DIR={personal}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(paths, "INSTALL_ROOT", install)
+    monkeypatch.setattr(paths, "ANIME_NAS", Path(paths.PLACEHOLDER_ANIME))
+    monkeypatch.setattr(paths, "MOVIES_NAS", Path(paths.PLACEHOLDER_MOVIES))
+    monkeypatch.setattr(paths, "SHOWS_NAS", Path(paths.PLACEHOLDER_SHOWS))
+    monkeypatch.setattr(paths, "NAS_SHARE", Path(paths.PLACEHOLDER_NAS))
+    monkeypatch.delenv("RIPKNIFE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("RIPKNIFE_ANIME_NAS", raising=False)
+    monkeypatch.delenv("RIPKNIFE_SITE", raising=False)
+    assert (
+        paths.rewrite_placeholder_nas_share("/path/to/library/Anime/Movies")
+        == "/mnt/tn-sas/Anime/Movies"
+    )
+
+
 def test_already_ripped_movie_requires_nas_when_copy_enabled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
