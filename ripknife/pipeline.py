@@ -548,6 +548,9 @@ def recover_failed_manifest_for_scan(
     info.resume_from_slot = compute_resume_from_slot(manifest)
     READY_DIR.mkdir(parents=True, exist_ok=True)
     companions = _manifest_companion_paths(failed_path, FAILED_DIR)
+    # Checkpoint before the claimable YAML. A worker that sees the YAML
+    # without this sidecar falls through to RIPKNIFE_START_AT.
+    _save_resume_info(manifest_id, READY_DIR, info)
     shutil.move(str(failed_path), str(ready_path))
     for companion in companions:
         dest_name = companion.name
@@ -558,7 +561,6 @@ def recover_failed_manifest_for_scan(
             companion.unlink(missing_ok=True)
         else:
             companion.rename(dest)
-    _save_resume_info(manifest_id, READY_DIR, info)
     log_stage(
         "FAILED_RECOVERED",
         process=PROCESS_INSERT,
@@ -1533,6 +1535,7 @@ def _verify_and_rip(
                 resume_from_slot=resume_slot,
                 last_reason=failure_text,
                 sector_retries_used=used,
+                force_resume_slot=start_at == 1,
             ),
         )
         move_manifest_yaml(yaml_path, FAILED_DIR, reason=failure_text)
@@ -1559,6 +1562,7 @@ def _verify_and_rip(
             resume_from_slot=1,
             last_reason=failure_text,
             sector_retries_used=used,
+            force_resume_slot=start_at == 1,
         ),
     )
     move_manifest_yaml(yaml_path, FAILED_DIR, reason=failure_text)

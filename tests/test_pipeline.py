@@ -409,6 +409,53 @@ def test_recover_failed_manifest_promotes_claimed_yaml_to_ready(
     assert "slot 5 failed" in resume["last_reason"]
 
 
+def test_recover_failed_manifest_keeps_forced_slot_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import logging
+
+    import yaml
+
+    from ripknife import paths
+    from ripknife.models import TvDiscManifest
+
+    ready = tmp_path / "ready"
+    failed = tmp_path / "failed"
+    ready.mkdir()
+    failed.mkdir()
+    monkeypatch.setattr(pipeline, "READY_DIR", ready)
+    monkeypatch.setattr(pipeline, "FAILED_DIR", failed)
+    monkeypatch.setattr(pipeline, "REINSERT_MAX", 5)
+    monkeypatch.setattr(pipeline, "log_stage", lambda *a, **k: None)
+    monkeypatch.setattr(paths, "OUTPUT_ROOT", tmp_path / "output")
+
+    manifest_dict = _tv_manifest_dict()
+    failed_path = failed / "example-show-s1-d3.yaml"
+    failed_path.write_text(yaml.dump(manifest_dict), encoding="utf-8")
+    (failed / "example-show-s1-d3.reason.txt").write_text("slot 1 failed\n", encoding="utf-8")
+    pipeline._save_resume_info(
+        "example-show-s1-d3",
+        failed,
+        pipeline.ResumeInfo(
+            resume_from_slot=1,
+            reinsert_count=0,
+            last_reason="slot 1 failed",
+            force_resume_slot=True,
+        ),
+    )
+
+    manifest = TvDiscManifest.model_validate(manifest_dict)
+    scan_data = {"disc_name": manifest.meta.disc_name, "titles": [{"index": 0}]}
+    recovered = pipeline.recover_failed_manifest_for_scan(
+        scan_data, logging.getLogger("test"), disc_id="example-show-s1-d3"
+    )
+    assert recovered == ready / "example-show-s1-d3.yaml"
+    resume = json.loads((ready / "example-show-s1-d3.resume.json").read_text(encoding="utf-8"))
+    assert resume["resume_from_slot"] == 1
+    assert resume["force_resume_slot"] is True
+    assert pipeline.rip_start_at_for_manifest(recovered, manifest) == 1
+
+
 def test_recover_failed_manifest_respects_reinsert_cap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
