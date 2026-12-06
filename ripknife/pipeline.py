@@ -1209,8 +1209,14 @@ def move_manifest_yaml(yaml_path: Path, dest_dir: Path, *, reason: str = "") -> 
     manifest_id = manifest_base_id(yaml_path)
     dest_name = f"{manifest_id}.yaml"
     dest = dest_dir / dest_name
-    shutil.move(str(yaml_path), str(dest))
     source_dir = yaml_path.parent
+    # Publish the checkpoint before the YAML. A crash after the YAML move
+    # otherwise leaves failed/ with no sidecar, and recovery treats slot 1
+    # as unforced so RIPKNIFE_START_AT can skip it.
+    resume_src = source_dir / f"{manifest_id}.resume.json"
+    if resume_src.is_file():
+        (dest_dir / resume_src.name).write_bytes(resume_src.read_bytes())
+    shutil.move(str(yaml_path), str(dest))
     for companion in _manifest_companion_paths(yaml_path, source_dir):
         companion_dest = dest_dir / companion.name
         if companion.name.endswith(".reason.txt"):
