@@ -75,6 +75,9 @@ class ResumeInfo:
     reinsert_count: int = 0
     last_reason: str = ""
     sector_retries_used: int = 0
+    # Slot 1 is otherwise treated as "no resume" so RIPKNIFE_START_AT still applies.
+    # Set this when cleanup removed that slot and the retry must rip it.
+    force_resume_slot: bool = False
 
 
 def manifest_base_id(yaml_path: Path) -> str:
@@ -104,6 +107,7 @@ def _load_resume_info(manifest_id: str, directory: Path) -> ResumeInfo | None:
         reinsert_count=int(data.get("reinsert_count", 0)),
         last_reason=str(data.get("last_reason", "")),
         sector_retries_used=int(data.get("sector_retries_used", 0)),
+        force_resume_slot=bool(data.get("force_resume_slot", False)),
     )
 
 
@@ -116,6 +120,7 @@ def _save_resume_info(manifest_id: str, directory: Path, info: ResumeInfo) -> No
                 "reinsert_count": info.reinsert_count,
                 "last_reason": info.last_reason,
                 "sector_retries_used": info.sector_retries_used,
+                **({"force_resume_slot": True} if info.force_resume_slot else {}),
             },
             indent=2,
         )
@@ -574,9 +579,16 @@ def recover_failed_manifest_for_scan(
 
 
 def rip_start_at_for_manifest(yaml_path: Path, manifest: TvDiscManifest | MovieManifest) -> int | None:
+    """Resume slot for this manifest, or None so ``RIPKNIFE_START_AT`` can apply.
+
+    A sidecar slot of 1 is "no resume" unless ``force_resume_slot`` is set.
+    That flag is how cleanup asks for slot 1 again after deleting its output.
+    """
     info = _load_resume_info(manifest.meta.id, yaml_path.parent)
     if info is None:
         return None
+    if info.force_resume_slot:
+        return info.resume_from_slot
     return info.resume_from_slot if info.resume_from_slot > 1 else None
 
 
@@ -1011,6 +1023,7 @@ def persist_interrupted_claimed_rips(
             resume_from_slot=resume_slot,
             reinsert_count=prev.reinsert_count if prev else 0,
             last_reason=reason,
+            force_resume_slot=prev.force_resume_slot if prev else False,
         )
         FAILED_DIR.mkdir(parents=True, exist_ok=True)
         _save_resume_info(manifest_id, READY_DIR, info)

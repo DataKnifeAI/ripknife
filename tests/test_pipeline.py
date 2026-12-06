@@ -322,6 +322,45 @@ def test_compute_resume_from_slot_skips_existing_episodes(
     assert pipeline.compute_resume_from_slot(manifest) == 5
 
 
+def test_rip_start_at_forces_slot_one_over_env(tmp_path: Path) -> None:
+    """Slot 1 stays unset unless cleanup sets force_resume_slot.
+
+    RIPKNIFE_START_AT applies when the sidecar slot is 1 and the flag is absent.
+    A forced slot of 1 is returned so the runner does not skip removed output.
+    """
+    from ripknife.models import TvDiscManifest
+
+    ready = tmp_path / "ready"
+    ready.mkdir()
+    manifest = TvDiscManifest.model_validate(_tv_manifest_dict())
+    yaml_path = ready / f"{manifest.meta.id}.yaml"
+    yaml_path.write_text("kind: tv_disc\n", encoding="utf-8")
+
+    pipeline._save_resume_info(
+        manifest.meta.id,
+        ready,
+        pipeline.ResumeInfo(resume_from_slot=1, reinsert_count=3),
+    )
+    assert pipeline.rip_start_at_for_manifest(yaml_path, manifest) is None
+
+    pipeline._save_resume_info(
+        manifest.meta.id,
+        ready,
+        pipeline.ResumeInfo(resume_from_slot=1, reinsert_count=3, force_resume_slot=True),
+    )
+    saved = json.loads((ready / f"{manifest.meta.id}.resume.json").read_text(encoding="utf-8"))
+    assert saved["reinsert_count"] == 3
+    assert saved["force_resume_slot"] is True
+    assert pipeline.rip_start_at_for_manifest(yaml_path, manifest) == 1
+
+    pipeline._save_resume_info(
+        manifest.meta.id,
+        ready,
+        pipeline.ResumeInfo(resume_from_slot=4, reinsert_count=3),
+    )
+    assert pipeline.rip_start_at_for_manifest(yaml_path, manifest) == 4
+
+
 def test_recover_failed_manifest_promotes_claimed_yaml_to_ready(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
