@@ -38,8 +38,18 @@ def _read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def _install_dotenv() -> dict[str, str]:
+    """Values from the install-root ``.env`` (systemd EnvironmentFile source)."""
+    return _read_env_file(INSTALL_ROOT / ".env")
+
+
 def config_search_dirs() -> list[Path]:
-    """Personal config directory first, then the tracked ``configs/`` tree."""
+    """Personal config directory first, then the tracked ``configs/`` tree.
+
+    Process ``RIPKNIFE_CONFIG_DIR`` only. Install ``.env`` is not consulted
+    here: that file can name a different ``RIPKNIFE_ROOT`` than the watcher
+    already started with, and manifests would land in another staging tree.
+    """
     dirs: list[Path] = []
     if "RIPKNIFE_CONFIG_DIR" in os.environ:
         raw = os.environ["RIPKNIFE_CONFIG_DIR"].strip()
@@ -136,6 +146,60 @@ def is_placeholder_library_path(value: str | Path | None) -> bool:
     )
 
 
+def _nas_site_values() -> dict[str, str]:
+    """Site values for placeholder NAS roots only.
+
+    Prefer the site already visible to this process (``RIPKNIFE_SITE``,
+    ``RIPKNIFE_CONFIG_DIR``, or a sibling checkout). When none of those exist,
+    read ``RIPKNIFE_CONFIG_DIR`` from the install ``.env``. That lookup does
+    not change ``ROOT`` or staging.
+    """
+    site = _site_values()
+    if (
+        site
+        or os.environ.get("RIPKNIFE_SITE", "").strip()
+        or "RIPKNIFE_CONFIG_DIR" in os.environ
+    ):
+        return site
+    raw = _install_dotenv().get("RIPKNIFE_CONFIG_DIR", "").strip()
+    if not raw:
+        return site
+    site_path = Path(raw) / "site.env"
+    if site_path.is_file():
+        return _read_env_file(site_path)
+    return site
+
+
+def _nas_roots_for_rewrite() -> tuple[Path, Path, Path, Path]:
+    """NAS roots for placeholder rewrite.
+
+    Prefer the module-level paths (tests monkeypatch these). Re-resolve only
+    roots that are still docs placeholders — typical for a PREFIX install
+    without process env — from site.env / install ``.env``.
+    """
+    anime, shows, movies, nas = ANIME_NAS, SHOWS_NAS, MOVIES_NAS, NAS_SHARE
+    if not (
+        is_placeholder_library_path(anime)
+        or is_placeholder_library_path(shows)
+        or is_placeholder_library_path(movies)
+        or is_placeholder_library_path(nas)
+    ):
+        return anime, shows, movies, nas
+    site = _nas_site_values()
+
+    def resolve(env_key: str, current: Path) -> Path:
+        if is_placeholder_library_path(current):
+            return Path(_pick(env_key, str(current), site))
+        return current
+
+    return (
+        resolve("RIPKNIFE_ANIME_NAS", anime),
+        resolve("RIPKNIFE_SHOWS_NAS", shows),
+        resolve("RIPKNIFE_MOVIES_NAS", movies),
+        resolve("RIPKNIFE_NAS", nas),
+    )
+
+
 def rewrite_placeholder_nas_share(share: str | None) -> str | None:
     """Map skill/docs ``/path/to/library/...`` paths onto real site roots.
 
@@ -147,24 +211,25 @@ def rewrite_placeholder_nas_share(share: str | None) -> str | None:
         return share
     text = str(share).strip().rstrip("/")
     suffix = text[len(_PLACEHOLDER_LIBRARY_PREFIX) :].lstrip("/")
+    anime, shows, movies, nas = _nas_roots_for_rewrite()
     if not suffix:
-        return str(NAS_SHARE)
+        return str(nas)
     parts = Path(suffix).parts
     if parts[:2] == ("Anime", "Movies"):
-        return str(ANIME_NAS.joinpath("Movies", *parts[2:]))
+        return str(anime.joinpath("Movies", *parts[2:]))
     if parts and parts[0] == "Anime":
         if len(parts) == 1:
-            return str(ANIME_NAS)
-        return str(ANIME_NAS.joinpath(*parts[1:]))
+            return str(anime)
+        return str(anime.joinpath(*parts[1:]))
     if parts and parts[0] == "Shows":
         if len(parts) == 1:
-            return str(SHOWS_NAS)
-        return str(SHOWS_NAS.joinpath(*parts[1:]))
+            return str(shows)
+        return str(shows.joinpath(*parts[1:]))
     if parts and parts[0] == "Movies":
         if len(parts) == 1:
-            return str(MOVIES_NAS)
-        return str(MOVIES_NAS.joinpath(*parts[1:]))
-    return str(NAS_SHARE)
+            return str(movies)
+        return str(movies.joinpath(*parts[1:]))
+    return str(nas)
 
 
 def ensure_tmp_root() -> Path:

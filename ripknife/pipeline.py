@@ -75,6 +75,9 @@ class ResumeInfo:
     reinsert_count: int = 0
     last_reason: str = ""
     sector_retries_used: int = 0
+    # Slot 1 is otherwise treated as "no resume" so RIPKNIFE_START_AT still applies.
+    # Set this when cleanup removed that slot and the retry must rip it.
+    force_resume_slot: bool = False
 
 
 def manifest_base_id(yaml_path: Path) -> str:
@@ -104,6 +107,7 @@ def _load_resume_info(manifest_id: str, directory: Path) -> ResumeInfo | None:
         reinsert_count=int(data.get("reinsert_count", 0)),
         last_reason=str(data.get("last_reason", "")),
         sector_retries_used=int(data.get("sector_retries_used", 0)),
+        force_resume_slot=bool(data.get("force_resume_slot", False)),
     )
 
 
@@ -116,6 +120,7 @@ def _save_resume_info(manifest_id: str, directory: Path, info: ResumeInfo) -> No
                 "reinsert_count": info.reinsert_count,
                 "last_reason": info.last_reason,
                 "sector_retries_used": info.sector_retries_used,
+                **({"force_resume_slot": True} if info.force_resume_slot else {}),
             },
             indent=2,
         )
@@ -543,6 +548,9 @@ def recover_failed_manifest_for_scan(
     info.resume_from_slot = compute_resume_from_slot(manifest)
     READY_DIR.mkdir(parents=True, exist_ok=True)
     companions = _manifest_companion_paths(failed_path, FAILED_DIR)
+    # Checkpoint before the claimable YAML. A worker that sees the YAML
+    # without this sidecar falls through to RIPKNIFE_START_AT.
+    _save_resume_info(manifest_id, READY_DIR, info)
     shutil.move(str(failed_path), str(ready_path))
     for companion in companions:
         dest_name = companion.name
@@ -553,7 +561,6 @@ def recover_failed_manifest_for_scan(
             companion.unlink(missing_ok=True)
         else:
             companion.rename(dest)
-    _save_resume_info(manifest_id, READY_DIR, info)
     log_stage(
         "FAILED_RECOVERED",
         process=PROCESS_INSERT,
@@ -574,9 +581,16 @@ def recover_failed_manifest_for_scan(
 
 
 def rip_start_at_for_manifest(yaml_path: Path, manifest: TvDiscManifest | MovieManifest) -> int | None:
+    """Resume slot for this manifest, or None so ``RIPKNIFE_START_AT`` can apply.
+
+    A sidecar slot of 1 is "no resume" unless ``force_resume_slot`` is set.
+    That flag is how cleanup asks for slot 1 again after deleting its output.
+    """
     info = _load_resume_info(manifest.meta.id, yaml_path.parent)
     if info is None:
         return None
+    if info.force_resume_slot:
+        return info.resume_from_slot
     return info.resume_from_slot if info.resume_from_slot > 1 else None
 
 
@@ -1011,6 +1025,7 @@ def persist_interrupted_claimed_rips(
             resume_from_slot=resume_slot,
             reinsert_count=prev.reinsert_count if prev else 0,
             last_reason=reason,
+            force_resume_slot=prev.force_resume_slot if prev else False,
         )
         FAILED_DIR.mkdir(parents=True, exist_ok=True)
         _save_resume_info(manifest_id, READY_DIR, info)
@@ -1194,8 +1209,14 @@ def move_manifest_yaml(yaml_path: Path, dest_dir: Path, *, reason: str = "") -> 
     manifest_id = manifest_base_id(yaml_path)
     dest_name = f"{manifest_id}.yaml"
     dest = dest_dir / dest_name
-    shutil.move(str(yaml_path), str(dest))
     source_dir = yaml_path.parent
+    # Publish the checkpoint before the YAML. A crash after the YAML move
+    # otherwise leaves failed/ with no sidecar, and recovery treats slot 1
+    # as unforced so RIPKNIFE_START_AT can skip it.
+    resume_src = source_dir / f"{manifest_id}.resume.json"
+    if resume_src.is_file():
+        (dest_dir / resume_src.name).write_bytes(resume_src.read_bytes())
+    shutil.move(str(yaml_path), str(dest))
     for companion in _manifest_companion_paths(yaml_path, source_dir):
         companion_dest = dest_dir / companion.name
         if companion.name.endswith(".reason.txt"):
@@ -1520,6 +1541,7 @@ def _verify_and_rip(
                 resume_from_slot=resume_slot,
                 last_reason=failure_text,
                 sector_retries_used=used,
+                force_resume_slot=start_at == 1,
             ),
         )
         move_manifest_yaml(yaml_path, FAILED_DIR, reason=failure_text)
@@ -1546,6 +1568,7 @@ def _verify_and_rip(
             resume_from_slot=1,
             last_reason=failure_text,
             sector_retries_used=used,
+            force_resume_slot=start_at == 1,
         ),
     )
     move_manifest_yaml(yaml_path, FAILED_DIR, reason=failure_text)

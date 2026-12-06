@@ -216,6 +216,73 @@ def test_verify_and_rip_partial_moves_to_failed_with_sidecar(
     assert data["failed_slots"][0]["slot"] == 2
     resume = json.loads((failed / "test-show-s1-disc1.resume.json").read_text(encoding="utf-8"))
     assert resume["resume_from_slot"] == 2
+    assert "force_resume_slot" not in resume
+
+
+def test_verify_and_rip_keeps_forced_slot_one_after_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import logging
+
+    ready = tmp_path / "ready"
+    failed = tmp_path / "failed"
+    ready.mkdir()
+    failed.mkdir()
+    monkeypatch.setattr(pipeline, "READY_DIR", ready)
+    monkeypatch.setattr(pipeline, "FAILED_DIR", failed)
+    monkeypatch.setattr(pipeline, "log_stage", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "ripknife.logging_setup.setup_session_logger",
+        lambda *a, **k: None,
+    )
+
+    manifest = TvDiscManifest.model_validate(_tv_manifest_dict())
+    yaml_path = ready / "test-show-s1-disc1.yaml"
+    yaml_path.write_text("kind: tv_disc\n", encoding="utf-8")
+    pipeline._save_resume_info(
+        manifest.meta.id,
+        ready,
+        pipeline.ResumeInfo(resume_from_slot=1, force_resume_slot=True),
+    )
+    partial = TvRipResult(
+        plan=[],
+        stats=RipSessionStats(
+            failed_slots=[
+                SlotFailure(slot=1, makemkv_title=0, episode="1x01 Alpha", error="No MKV")
+            ],
+        ),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "step_verify_disc_match",
+        lambda *a, **k: pipeline.StepResult(name="disc_match", ok=True),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "step_verify_titles",
+        lambda *a, **k: pipeline.StepResult(name="title_verify", ok=True),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "step_rip_manifest",
+        lambda *a, **k: pipeline.StepResult(
+            name="rip",
+            ok=False,
+            message="partial rip: failed slot 1",
+            data={"partial": True, "tv_result": partial},
+        ),
+    )
+
+    result = pipeline._verify_and_rip(
+        yaml_path,
+        manifest,
+        {"disc_name": "Test Show Disc 1", "titles": []},
+        logging.getLogger("test"),
+    )
+    assert result.ok is False
+    resume = json.loads((failed / "test-show-s1-disc1.resume.json").read_text(encoding="utf-8"))
+    assert resume["resume_from_slot"] == 1
+    assert resume["force_resume_slot"] is True
 
 
 def _playall_manifest_dict() -> dict:

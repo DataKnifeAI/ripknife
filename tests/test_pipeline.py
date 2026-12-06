@@ -322,6 +322,45 @@ def test_compute_resume_from_slot_skips_existing_episodes(
     assert pipeline.compute_resume_from_slot(manifest) == 5
 
 
+def test_rip_start_at_forces_slot_one_over_env(tmp_path: Path) -> None:
+    """Slot 1 stays unset unless cleanup sets force_resume_slot.
+
+    RIPKNIFE_START_AT applies when the sidecar slot is 1 and the flag is absent.
+    A forced slot of 1 is returned so the runner does not skip removed output.
+    """
+    from ripknife.models import TvDiscManifest
+
+    ready = tmp_path / "ready"
+    ready.mkdir()
+    manifest = TvDiscManifest.model_validate(_tv_manifest_dict())
+    yaml_path = ready / f"{manifest.meta.id}.yaml"
+    yaml_path.write_text("kind: tv_disc\n", encoding="utf-8")
+
+    pipeline._save_resume_info(
+        manifest.meta.id,
+        ready,
+        pipeline.ResumeInfo(resume_from_slot=1, reinsert_count=3),
+    )
+    assert pipeline.rip_start_at_for_manifest(yaml_path, manifest) is None
+
+    pipeline._save_resume_info(
+        manifest.meta.id,
+        ready,
+        pipeline.ResumeInfo(resume_from_slot=1, reinsert_count=3, force_resume_slot=True),
+    )
+    saved = json.loads((ready / f"{manifest.meta.id}.resume.json").read_text(encoding="utf-8"))
+    assert saved["reinsert_count"] == 3
+    assert saved["force_resume_slot"] is True
+    assert pipeline.rip_start_at_for_manifest(yaml_path, manifest) == 1
+
+    pipeline._save_resume_info(
+        manifest.meta.id,
+        ready,
+        pipeline.ResumeInfo(resume_from_slot=4, reinsert_count=3),
+    )
+    assert pipeline.rip_start_at_for_manifest(yaml_path, manifest) == 4
+
+
 def test_recover_failed_manifest_promotes_claimed_yaml_to_ready(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -368,6 +407,84 @@ def test_recover_failed_manifest_promotes_claimed_yaml_to_ready(
     assert resume["resume_from_slot"] == 5
     assert resume["reinsert_count"] == 1
     assert "slot 5 failed" in resume["last_reason"]
+
+
+def test_move_manifest_publishes_resume_before_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready = tmp_path / "ready"
+    failed = tmp_path / "failed"
+    ready.mkdir()
+    failed.mkdir()
+    yaml_path = ready / "show.yaml"
+    yaml_path.write_text("kind: tv_disc\n", encoding="utf-8")
+    pipeline._save_resume_info(
+        "show",
+        ready,
+        pipeline.ResumeInfo(resume_from_slot=1, force_resume_slot=True),
+    )
+    real_move = pipeline.shutil.move
+
+    def move(src: str, dst: str) -> str:
+        result = real_move(src, dst)
+        if str(src).endswith(".yaml"):
+            raise RuntimeError("stopped after yaml move")
+        return result
+
+    monkeypatch.setattr(pipeline.shutil, "move", move)
+    with pytest.raises(RuntimeError, match="stopped after yaml move"):
+        pipeline.move_manifest_yaml(yaml_path, failed, reason="slot 1 failed")
+    assert (failed / "show.yaml").is_file()
+    resume = json.loads((failed / "show.resume.json").read_text(encoding="utf-8"))
+    assert resume["force_resume_slot"] is True
+    assert resume["resume_from_slot"] == 1
+
+
+def test_recover_failed_manifest_keeps_forced_slot_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import logging
+
+    import yaml
+
+    from ripknife import paths
+    from ripknife.models import TvDiscManifest
+
+    ready = tmp_path / "ready"
+    failed = tmp_path / "failed"
+    ready.mkdir()
+    failed.mkdir()
+    monkeypatch.setattr(pipeline, "READY_DIR", ready)
+    monkeypatch.setattr(pipeline, "FAILED_DIR", failed)
+    monkeypatch.setattr(pipeline, "REINSERT_MAX", 5)
+    monkeypatch.setattr(pipeline, "log_stage", lambda *a, **k: None)
+    monkeypatch.setattr(paths, "OUTPUT_ROOT", tmp_path / "output")
+
+    manifest_dict = _tv_manifest_dict()
+    failed_path = failed / "example-show-s1-d3.yaml"
+    failed_path.write_text(yaml.dump(manifest_dict), encoding="utf-8")
+    (failed / "example-show-s1-d3.reason.txt").write_text("slot 1 failed\n", encoding="utf-8")
+    pipeline._save_resume_info(
+        "example-show-s1-d3",
+        failed,
+        pipeline.ResumeInfo(
+            resume_from_slot=1,
+            reinsert_count=0,
+            last_reason="slot 1 failed",
+            force_resume_slot=True,
+        ),
+    )
+
+    manifest = TvDiscManifest.model_validate(manifest_dict)
+    scan_data = {"disc_name": manifest.meta.disc_name, "titles": [{"index": 0}]}
+    recovered = pipeline.recover_failed_manifest_for_scan(
+        scan_data, logging.getLogger("test"), disc_id="example-show-s1-d3"
+    )
+    assert recovered == ready / "example-show-s1-d3.yaml"
+    resume = json.loads((ready / "example-show-s1-d3.resume.json").read_text(encoding="utf-8"))
+    assert resume["resume_from_slot"] == 1
+    assert resume["force_resume_slot"] is True
+    assert pipeline.rip_start_at_for_manifest(recovered, manifest) == 1
 
 
 def test_recover_failed_manifest_respects_reinsert_cap(
