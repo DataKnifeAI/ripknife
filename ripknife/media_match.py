@@ -158,6 +158,11 @@ def label_words(label: str) -> str:
     return (label or "").replace("_", " ")
 
 
+def has_season_packaging(label: str) -> bool:
+    """True when the label names a season, series, or cour, including ``Show_Season_1``."""
+    return bool(_SEASON_PACKAGING_RE.search(label_words(label)))
+
+
 def disc_label(scan: dict[str, Any], meta: dict[str, Any] | None = None) -> str:
     meta = meta or {}
     ident = scan.get("identification")
@@ -329,7 +334,7 @@ def classify_disc_shape(
 ) -> DiscShape:
     meta = meta or {}
     label = disc_label(scan, meta)
-    season_label = bool(_SEASON_PACKAGING_RE.search(label_words(label)))
+    season_label = has_season_packaging(label)
     movie_outlier = has_movie_feature_outlier(scan, meta)
     cluster = tv_episode_cluster(scan)
 

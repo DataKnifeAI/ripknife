@@ -699,6 +699,55 @@ def test_validated_manifest_rejects_tv_skipping_movie_feature() -> None:
         map_agent._validated_manifest(raw, "The Bad Guys", scan)
 
 
+def test_validated_manifest_allows_skipping_season_play_all_without_cluster() -> None:
+    """A season play-all with only some episode titles listed may be skipped."""
+    scan = {
+        "disc_name": "Fringe_Season_1",
+        "titles": [
+            {"index": 0, "duration_sec": 13929, "duration": "3:52:09"},
+            {"index": 1, "duration_sec": 3027, "duration": "0:50:27"},
+            {"index": 2, "duration_sec": 4898, "duration": "1:21:38"},
+            {"index": 3, "duration_sec": 731, "duration": "0:12:11"},
+        ],
+        "identification": {
+            "bluray_title": "Fringe_Season_1",
+            "feature_duration_sec": 13929,
+        },
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "fringe-season-1",
+            "disc_name": "Fringe_Season_1",
+            "show": "Fringe",
+            "season": 1,
+        },
+        "output": {"season_dir": "Fringe/Season 1"},
+        "nas": {"share": "/mnt/tn-sas/Shows/Fringe"},
+        "tracks": [
+            {
+                "slot": 1,
+                "makemkv_title": 2,
+                "episode": "01",
+                "title": "Pilot",
+            },
+            {
+                "slot": 2,
+                "makemkv_title": 1,
+                "episode": "02",
+                "title": "The Same Old Story",
+            },
+        ],
+        "skips": [
+            {"makemkv_title": 0, "reason": "play-all"},
+            {"makemkv_title": 3, "reason": "extra"},
+        ],
+    }
+    model = map_agent._validated_manifest(raw, "Fringe_Season_1", scan)
+    assert model.kind == "tv_disc"
+    assert [track.makemkv_title for track in model.tracks] == [2, 1]
+
+
 def test_validated_manifest_allows_skipping_tv_play_all() -> None:
     """A play-all playlist is not a theatrical feature. Mapping the episodes is valid."""
     scan = {

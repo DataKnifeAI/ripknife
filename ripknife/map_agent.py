@@ -952,6 +952,16 @@ def _tv_map_skips_movie_feature(
     feature = ident.get("feature_duration_sec") if isinstance(ident, dict) else None
     if not isinstance(feature, int) or isinstance(feature, bool):
         return None
+    # A multi-hour title on a season disc is the play-all even when MakeMKV
+    # did not list enough equal-length episodes to form a cluster.
+    if media_match.feature_is_season_play_all(
+        scan_data,
+        feature,
+        season_label=media_match.has_season_packaging(
+            media_match.disc_label(scan_data)
+        ),
+    ):
+        return None
     if feature < _MOVIE_FEATURE_MIN_SEC:
         return None
     titles = scan_data.get("titles")
@@ -1109,10 +1119,18 @@ def run_map_agent(
     def _on_round(round_i: int, detail: str) -> None:
         append_map_log(f"MAP_TOOL_ROUND {round_i} DISC_ID={disc_id}: {detail}")
 
+    def _run_tool(name: str, arguments: dict[str, Any]) -> map_tools.ToolOutcome:
+        outcome = session.run(name, arguments)
+        payload = outcome.payload if isinstance(outcome.payload, dict) else {}
+        if payload.get("ok") is False:
+            err = str(payload.get("error") or payload.get("status") or "failed")
+            append_map_log(f"MAP_TOOL_ERROR DISC_ID={disc_id} {name}: {err[:400]}")
+        return outcome
+
     reply = llm.request_map_with_tools(
         prompt,
         tools=map_tools.OPENROUTER_TOOLS,
-        run_tool=session.run,
+        run_tool=_run_tool,
         env=merged,
         opener=opener,
         timeout=round_timeout,
