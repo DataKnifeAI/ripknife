@@ -126,6 +126,39 @@ def test_extras_beat_a_runtime_only_page() -> None:
     assert judged.hits[0].animated is True
 
 
+def test_page_must_list_extra_clocks(monkeypatch) -> None:
+    signature = _signature()
+    hit = disc_lookup.DiscHit(
+        title="Hudson Hawk",
+        year=1991,
+        url="https://example.test/hawk",
+        duration_sec=6000,
+        matched=("duration",),
+    )
+    result = disc_lookup.DiscLookupResult(status="unique", hits=(hit,), source="web")
+    monkeypatch.setattr(disc_lookup, "_fetch_page", lambda _url: "100 minutes")
+    assert disc_lookup._confirmed_on_page(signature, result).status == "none"
+
+    polar = disc_lookup.DiscHit(
+        title="The Polar Express",
+        year=2004,
+        url="https://example.test/polar",
+        duration_sec=6000,
+        matched=("duration",),
+        animated=True,
+    )
+    listed = disc_lookup.DiscLookupResult(status="unique", hits=(polar,), source="web")
+    monkeypatch.setattr(
+        disc_lookup,
+        "_fetch_page",
+        lambda _url: "Feature 100 min. Extras 13:32, 8:48, 5:28, 7:04.",
+    )
+    confirmed = disc_lookup._confirmed_on_page(signature, listed)
+    assert confirmed.status == "unique"
+    assert confirmed.hits[0].title == "The Polar Express"
+    assert "extras" in confirmed.hits[0].matched
+
+
 def test_search_prompt_leads_with_extra_clocks() -> None:
     prompt = disc_lookup._search_prompt(_signature())
     assert "13:32" in prompt
