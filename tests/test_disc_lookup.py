@@ -633,11 +633,20 @@ def test_numeric_title_is_a_candidate() -> None:
     )
     assert judged.status == "unique"
     assert judged.hits[0].title == "1917"
+    assert judged.hits[0].year == 2019
     hint = media_match._hint_from_recorded_title(
         None, "1917", allow_generic_bluray=False
     )
     assert hint is not None
     assert hint.title == "1917"
+
+
+def test_year_suffix_is_not_a_numeric_title() -> None:
+    assert disc_lookup._year(None, "1917") is None
+    assert disc_lookup._year(2019, "1917") == 2019
+    assert disc_lookup._year(None, "1917 (2019)") == 2019
+    assert disc_lookup._year(None, "Example Film (2004)") == 2004
+    assert disc_lookup._year("2004", "1917") == 2004
 
 
 def test_signature_ambiguous_is_allowed() -> None:

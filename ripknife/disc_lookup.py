@@ -40,7 +40,9 @@ CACHE_NAME = "disc-lookup-cache.json"
 FINGERPRINT_HEADER = (
     "# Pressed-disc fingerprints. Duration alone never matches.\n"
 )
-_YEAR_RE = re.compile(r"(19|20)\d{2}")
+# A parenthetical release year at the end of a title. A bare title such as
+# "1917" is the film name, not the year.
+_YEAR_SUFFIX_RE = re.compile(r"[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]\s*$")
 _EDITION_RE = re.compile(
     r"\b(?:3d|4k|uhd|ultra hd|blu-?ray)\b",
     re.IGNORECASE,
@@ -339,9 +341,9 @@ def _year(value: object, title: str) -> int | None:
         number = int(value.strip())
         if 1880 <= number <= 2100:
             return number
-    match = _YEAR_RE.search(title)
+    match = _YEAR_SUFFIX_RE.search(title.strip())
     if match:
-        return int(match.group(0))
+        return int(match.group(1))
     return None
 
 
