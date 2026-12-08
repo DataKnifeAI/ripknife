@@ -218,6 +218,13 @@ def load_fingerprints(path: Path | None = None) -> tuple[KnownDiscFingerprint, .
 KNOWN_DISC_FINGERPRINTS: tuple[KnownDiscFingerprint, ...] = load_fingerprints()
 
 
+def reload_known_fingerprints(path: Path | None = None) -> tuple[KnownDiscFingerprint, ...]:
+    """Replace the in-memory fingerprint list after a config-dir write."""
+    global KNOWN_DISC_FINGERPRINTS
+    KNOWN_DISC_FINGERPRINTS = load_fingerprints(path)
+    return KNOWN_DISC_FINGERPRINTS
+
+
 def _normalize_disc_label(disc_name: str) -> tuple[str, str, list[str]]:
     """Uppercase, strip, collapse separators → (spaced, compact, tokens)."""
     raw = disc_name.strip().upper()

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ripknife import media_match, tvmaze
+from ripknife import disc_lookup, media_match, tvmaze
 from ripknife.llm import MAP_ACTIONS, MapReply
 
 ManifestValidator = Callable[[dict[str, Any]], None]
@@ -24,6 +24,7 @@ MAP_TOOL_MAX_ROUNDS = 8
 TOOL_CLASSIFY = "classify_disc"
 TOOL_TV = "lookup_tv_episodes"
 TOOL_MOVIE = "lookup_movie"
+TOOL_DISC = "lookup_disc"
 TOOL_PRIORS = "get_prior_series_manifests"
 TOOL_SUBMIT = "submit_map"
 
@@ -75,7 +76,8 @@ OPENROUTER_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": TOOL_MOVIE,
             "description": (
-                "Look up Title (Year) via OMDb/TMDb for a movie-shaped disc. "
+                "Look up Title (Year) via OMDb/TMDb for a movie-shaped disc that "
+                "already has a real title. Generic labels use lookup_disc instead. "
                 "Also reports animated vs live-action for Anime/Movies vs Movies."
             ),
             "parameters": {
@@ -86,6 +88,24 @@ OPENROUTER_TOOLS: list[dict[str, Any]] = [
                         "description": "Movie title to search",
                     },
                 },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": TOOL_DISC,
+            "description": (
+                "Identify a generic-label movie from its pressed-disc signature "
+                "(feature seconds, extra seconds, size, AACS content ID). "
+                "Call this instead of lookup_movie when there is no Blu-ray title "
+                "or fingerprint. status=unique names one title; ambiguous means "
+                "more than one film fits; none means stop."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
                 "additionalProperties": False,
             },
         },
@@ -183,6 +203,8 @@ class MapToolSession:
             return self._lookup_tv(arguments)
         if name == TOOL_MOVIE:
             return self._lookup_movie(arguments)
+        if name == TOOL_DISC:
+            return self._lookup_disc()
         if name == TOOL_PRIORS:
             return self._priors(arguments)
         if name == TOOL_SUBMIT:
@@ -204,10 +226,21 @@ class MapToolSession:
                 "get_prior_series_manifests if multi-disc, then submit_map."
             )
         elif ctx.shape is media_match.DiscShape.MOVIE:
-            payload["instruction"] = (
-                "Map as kind movie. Call lookup_movie next, then submit_map "
-                "with the feature title only."
-            )
+            if ctx.movie_hint is None:
+                found = self._lookup_disc()
+                for key in ("status", "hits", "match", "cached"):
+                    if key in found.payload:
+                        payload[key] = found.payload[key]
+                payload["instruction"] = (
+                    found.payload.get("instruction")
+                    or found.payload.get("error")
+                    or "submit_map action=stop"
+                )
+            else:
+                payload["instruction"] = (
+                    "Map as kind movie. Call lookup_movie next, then submit_map "
+                    "with the feature title only."
+                )
         return ToolOutcome(payload)
 
     def _lookup_tv(self, arguments: dict[str, Any]) -> ToolOutcome:
@@ -275,6 +308,73 @@ class MapToolSession:
             }
         )
 
+    def _lookup_disc(self) -> ToolOutcome:
+        ctx = self.classify()
+        if ctx.shape is media_match.DiscShape.TV:
+            return ToolOutcome(
+                {
+                    "ok": False,
+                    "error": "disc is TV-shaped; use lookup_tv_episodes, not lookup_disc",
+                }
+            )
+        scan = media_match.load_scan_dict(self.scan_json)
+        meta = media_match.load_meta_dict(self.meta_json)
+        signature = disc_lookup.signature_from_scan(scan, meta)
+        if signature is None:
+            return ToolOutcome(
+                {
+                    "ok": False,
+                    "status": "none",
+                    "error": "no feature duration; submit_map action=stop",
+                }
+            )
+        result = disc_lookup.lookup_disc(signature)
+        if result.status == "unique" and result.hits:
+            hit = result.hits[0]
+            ctx.movie_hint = media_match.MovieMatchHint(
+                title=hit.title,
+                year=hit.year,
+                runtime_min=max(1, round(hit.duration_sec / 60)),
+                source=result.source or "disc_lookup",
+                external_id=hit.url,
+            )
+            shown = ctx.movie_hint.display()
+            return ToolOutcome(
+                {
+                    "ok": True,
+                    "status": "unique",
+                    "match": ctx.movie_hint.to_dict(),
+                    "hits": [item.to_dict() for item in result.hits],
+                    "cached": result.cached,
+                    "instruction": (
+                        f"submit_map action=write with meta.title {shown!r}. "
+                        "Do not pick a different title."
+                    ),
+                }
+            )
+        if result.status == "ambiguous":
+            return ToolOutcome(
+                {
+                    "ok": True,
+                    "status": "ambiguous",
+                    "hits": [item.to_dict() for item in result.hits],
+                    "cached": result.cached,
+                    "instruction": (
+                        "More than one film matches this signature. "
+                        "submit_map action=ambiguous. Do not pick one."
+                    ),
+                }
+            )
+        return ToolOutcome(
+            {
+                "ok": False,
+                "status": "none",
+                "hits": [item.to_dict() for item in result.hits],
+                "cached": result.cached,
+                "error": "no signature match; submit_map action=stop",
+            }
+        )
+
     def _lookup_movie(self, arguments: dict[str, Any]) -> ToolOutcome:
         ctx = self.classify()
         if ctx.shape is media_match.DiscShape.TV:
@@ -304,7 +404,10 @@ class MapToolSession:
             return ToolOutcome(
                 {
                     "ok": False,
-                    "error": "no catalog hit; submit_map action=stop rather than invent a title",
+                    "error": (
+                        "no catalog hit; for a generic label call lookup_disc, "
+                        "otherwise submit_map action=stop rather than invent a title"
+                    ),
                     "feature_title_index": ctx.feature_title_index,
                     "feature_duration_sec": ctx.feature_duration_sec,
                 }
@@ -494,7 +597,10 @@ def tool_loop_system_addon() -> str:
     return (
         "\n\nTool loop (required):\n"
         "- You have tools. Call classify_disc first.\n"
-        "- Then lookup_tv_episodes (TV) or lookup_movie (movie).\n"
+        "- Then lookup_tv_episodes (TV), lookup_disc (generic-label movie), "
+        "or lookup_movie (movie that already has a title).\n"
+        "- lookup_disc status=unique: write that title. status=ambiguous: "
+        "submit_map action=ambiguous. status=none: submit_map action=stop.\n"
         "- Optionally get_prior_series_manifests for multi-disc TV.\n"
         "- Finish with submit_map. Python validates; on error, fix and resubmit.\n"
         "- Never ask a human. If unsure after tools, submit_map action=stop "
