@@ -10,10 +10,13 @@ is cached and, when size or a content id is known, written to
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
 import re
+import socket
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
@@ -21,6 +24,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import yaml
 
@@ -37,6 +41,8 @@ FINGERPRINT_HEADER = (
 )
 _YEAR_RE = re.compile(r"(19|20)\d{2}")
 _EDITION_RE = re.compile(r"\b(?:3d|4k|uhd|ultra hd)\b", re.IGNORECASE)
+_CLOCK_TOKEN_RE = re.compile(r"(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?(?!\d)")
+_FINGERPRINT_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -91,6 +97,7 @@ class DiscLookupResult:
     hits: tuple[DiscHit, ...]
     cached: bool = False
     source: str = ""
+    cacheable: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -165,7 +172,10 @@ def lookup_disc(
     # keeps a hit only when that page lists the extra lengths.
     if opener is None and result.hits and result.source in ("web", "proxy"):
         result = _confirmed_on_page(signature, result)
-    _write_cache(cache_file, signature.cache_key(), result)
+    else:
+        result = _collapsed_result(result)
+    if result.cacheable:
+        _write_cache(cache_file, signature.cache_key(), result)
     if (
         write_fingerprint
         and result.status == "unique"
@@ -193,23 +203,17 @@ def judge_candidates(
         hit = _hit_from_row(signature, row)
         if hit is None:
             continue
-        key = hit.title.casefold()
+        key = (hit.title.casefold(), hit.year, hit.url)
         if key in seen:
             continue
         seen.add(key)
         hits.append(hit)
     # A page that also lists the extras beats a runtime-only page. A
     # 100-minute listing is within 15s of many films; the extras are not.
+    # Edition URLs stay separate until page confirmation.
     if any(_corroborated(hit) for hit in hits):
         hits = [hit for hit in hits if _corroborated(hit)]
-    hits = _collapse_editions(hits)
-    if len(hits) == 1:
-        status = "unique"
-    elif len(hits) > 1:
-        status = "ambiguous"
-    else:
-        status = "none"
-    return DiscLookupResult(status=status, hits=tuple(hits), source="web")
+    return _result_for_hits(hits, source="web")
 
 
 def _from_fingerprint(signature: DiscSignature) -> DiscLookupResult | None:
@@ -229,6 +233,7 @@ def _from_fingerprint(signature: DiscSignature) -> DiscLookupResult | None:
                 url="",
                 duration_sec=fp.duration_sec,
                 matched=("fingerprint",),
+                animated=fp.animated,
             ),
         ),
         cached=True,
@@ -276,14 +281,46 @@ def _base_title(title: str) -> str:
 
 
 def _collapse_editions(hits: list[DiscHit]) -> list[DiscHit]:
-    """One film released as Blu-ray, 3D, and 4K is one title."""
-    groups: dict[str, list[DiscHit]] = {}
+    """One film released as Blu-ray, 3D, and 4K is one title.
+
+    The same name in a different year stays a separate film.
+    """
+    groups: dict[tuple[str, int | None], list[DiscHit]] = {}
     for hit in hits:
-        groups.setdefault(_base_title(hit.title), []).append(hit)
+        groups.setdefault((_base_title(hit.title), hit.year), []).append(hit)
     return [
         min(group, key=lambda hit: (len(hit.title), hit.title))
         for group in groups.values()
     ]
+
+
+def _result_for_hits(
+    hits: list[DiscHit],
+    *,
+    source: str,
+    cacheable: bool = True,
+) -> DiscLookupResult:
+    if len(hits) == 1:
+        status = "unique"
+    elif len(hits) > 1:
+        status = "ambiguous"
+    else:
+        status = "none"
+    return DiscLookupResult(
+        status=status,
+        hits=tuple(hits),
+        source=source,
+        cacheable=cacheable,
+    )
+
+
+def _collapsed_result(result: DiscLookupResult) -> DiscLookupResult:
+    collapsed = _collapse_editions(list(result.hits))
+    return _result_for_hits(
+        collapsed,
+        source=result.source,
+        cacheable=result.cacheable,
+    )
 
 
 def _corroborated(hit: DiscHit) -> bool:
@@ -320,7 +357,7 @@ def _lookup_openrouter(
     key = llm._api_key(env)
     if not key:
         logger.info("disc lookup skipped: no OpenRouter key")
-        return DiscLookupResult(status="none", hits=(), source="web")
+        return DiscLookupResult(status="none", hits=(), source="web", cacheable=False)
     model = str(env.get(LOOKUP_ENV_MODEL) or "").strip() or llm.resolve_model(env, call="map")
     body = {
         "model": model,
@@ -339,7 +376,7 @@ def _lookup_openrouter(
     )
     if result.payload is None:
         logger.info("disc lookup web call failed: %s", result.failure)
-        return DiscLookupResult(status="none", hits=(), source="web")
+        return DiscLookupResult(status="none", hits=(), source="web", cacheable=False)
     judged = judge_candidates(signature, _candidates_from_text(llm._message_text(result.payload)))
     logger.info(
         "disc lookup %s duration=%ss hits=%s",
@@ -369,14 +406,14 @@ def _lookup_proxy(
             payload = json.loads(resp.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
         logger.info("disc lookup proxy failed")
-        return DiscLookupResult(status="none", hits=(), source="proxy")
+        return DiscLookupResult(status="none", hits=(), source="proxy", cacheable=False)
     if not isinstance(payload, dict):
-        return DiscLookupResult(status="none", hits=(), source="proxy")
+        return DiscLookupResult(status="none", hits=(), source="proxy", cacheable=False)
     rows = payload.get("candidates")
     if not isinstance(rows, list):
         rows = payload.get("hits")
     if not isinstance(rows, list):
-        return DiscLookupResult(status="none", hits=(), source="proxy")
+        return DiscLookupResult(status="none", hits=(), source="proxy", cacheable=False)
     judged = judge_candidates(signature, [row for row in rows if isinstance(row, dict)])
     return DiscLookupResult(status=judged.status, hits=judged.hits, source="proxy")
 
@@ -390,16 +427,21 @@ def _confirmed_on_page(
     A runtime within 15 seconds of a 100-minute feature matches many films.
     The extra clock times are what make one page unique.
     """
-    clocks = [_clock(item) for item in signature.extra_durations_sec]
-    need = 1 if len(clocks) == 1 else 2
+    need = _extra_need(len(signature.extra_durations_sec))
     content_id = _compact_content_id(signature.content_id)
     kept: list[DiscHit] = []
+    readable = 0
     for hit in result.hits:
         text = _fetch_page(hit.url)
         if not text:
             logger.info("disc lookup dropped %s: page unreadable", hit.title)
             continue
-        found = sum(1 for clock in clocks if clock in text)
+        readable += 1
+        found = sum(
+            1
+            for seconds in signature.extra_durations_sec
+            if _page_lists_duration(text, seconds)
+        )
         compact = re.sub(r"[^0-9A-Fa-f]", "", text).upper()
         cid_seen = bool(content_id) and content_id in compact
         if found < need and not cid_seen:
@@ -415,19 +457,84 @@ def _confirmed_on_page(
             matched.append("content_id")
         if found:
             matched.append("extras")
-        animated = hit.animated or "animat" in text.lower()
-        kept.append(replace(hit, matched=tuple(matched), animated=animated))
-    kept = _collapse_editions(kept)
-    if len(kept) == 1:
-        status = "unique"
-    elif len(kept) > 1:
-        status = "ambiguous"
-    else:
-        status = "none"
-    return DiscLookupResult(status=status, hits=tuple(kept), source=result.source)
+        kept.append(replace(hit, matched=tuple(matched)))
+    # Every listing failed to load: retry next time instead of caching none.
+    cacheable = readable > 0
+    return _collapsed_result(
+        DiscLookupResult(
+            status="none",
+            hits=tuple(kept),
+            source=result.source,
+            cacheable=cacheable,
+        )
+    )
+
+
+def _extra_need(count: int) -> int:
+    """How many extra clock times a page must list. One extra needs that one."""
+    return 1 if count == 1 else 2
+
+
+def _page_lists_duration(text: str, seconds: int) -> bool:
+    """True when ``text`` contains ``seconds`` as a whole clock token.
+
+    ``5:28`` must not match inside ``15:28``.
+    """
+    for match in _CLOCK_TOKEN_RE.finditer(text):
+        hours = match.group(3)
+        if hours is None:
+            found = int(match.group(1)) * 60 + int(match.group(2))
+        else:
+            found = (
+                int(match.group(1)) * 3600
+                + int(match.group(2)) * 60
+                + int(hours)
+            )
+        if found == seconds:
+            return True
+    return False
+
+
+class _PublicRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse a redirect onto a private or local address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _public_http_url(newurl):
+            raise urllib.error.URLError("refusing non-public redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _public_http_url(url: str) -> bool:
+    """True for http(s) whose host resolves only to public addresses.
+
+    Loopback, private, link-local, and other non-global addresses are refused
+    so a listing cannot point the watcher at a local service.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return False
+        addresses = []
+        for info in infos:
+            try:
+                addresses.append(ipaddress.ip_address(info[4][0]))
+            except ValueError:
+                return False
+    return bool(addresses) and all(ip.is_global for ip in addresses)
 
 
 def _fetch_page(url: str) -> str:
+    if not _public_http_url(url):
+        logger.info("disc lookup refused non-public url")
+        return ""
     req = urllib.request.Request(
         url,
         headers={
@@ -436,8 +543,9 @@ def _fetch_page(url: str) -> str:
         },
         method="GET",
     )
+    opener = urllib.request.build_opener(_PublicRedirect)
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with opener.open(req, timeout=20) as resp:
             raw = resp.read(1_000_000)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return ""
@@ -455,7 +563,8 @@ def _search_prompt(signature: DiscSignature) -> str:
         '{"candidates":[{"title":"","year":null,"url":"https://",'
         '"duration_sec":0,"animated":false}]}\n'
         f"Feature length is {feature_clock} ({signature.feature_duration_sec} "
-        "seconds). Include a candidate only when the page lists at least two "
+        "seconds). Include a candidate only when the page lists at least "
+        f"{_extra_need(len(signature.extra_durations_sec))} "
         "of those extra clock times and its runtime is within "
         f"{DURATION_MATCH_SEC} seconds of {signature.feature_duration_sec}. "
         "duration_sec is that page runtime in seconds. animated is true for a "
@@ -499,10 +608,11 @@ def _compact_content_id(content_id: str | None) -> str:
 
 def _personal_config_dir() -> Path | None:
     """First config directory that is not the tracked ``configs/`` tree."""
-    from ripknife.paths import config_search_dirs
+    from ripknife.paths import INSTALL_ROOT, config_search_dirs
 
+    tracked = (INSTALL_ROOT / "configs").resolve()
     for directory in config_search_dirs():
-        if directory.name == "configs":
+        if directory.resolve() == tracked:
             continue
         return directory
     return None
@@ -554,6 +664,7 @@ def _read_cache(path: Path | None, key: str) -> DiscLookupResult | None:
                 url=str(item.get("url") or ""),
                 duration_sec=duration,
                 matched=tuple(str(part) for part in item.get("matched") or ()),
+                animated=item.get("animated") is True,
             )
         )
     return DiscLookupResult(
@@ -605,46 +716,49 @@ def _append_fingerprint(
     if dest is None:
         return
     needle = _compact_content_id(signature.content_id)
-    try:
-        existing: dict[str, Any] = {}
-        if dest.is_file():
-            loaded = yaml.safe_load(dest.read_text(encoding="utf-8")) or {}
-            if isinstance(loaded, dict):
-                existing = loaded
-        items = existing.get("fingerprints")
-        if not isinstance(items, list):
-            items = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            if str(item.get("title") or "").casefold() != hit.title.casefold():
-                continue
-            if int(item.get("year") or 0) == hit.year:
-                return
-        record: dict[str, Any] = {
-            "title": hit.title,
-            "year": hit.year,
-            "duration_sec": signature.feature_duration_sec,
-        }
-        if signature.feature_size_bytes:
-            record["size_bytes"] = int(signature.feature_size_bytes)
-        else:
-            # No measured size: do not let the default 250MB tolerance match
-            # unrelated discs. Content-id needles still match.
-            record["size_bytes"] = 0
-            record["size_tol_bytes"] = 0
-        if needle:
-            record["content_id_needles"] = [needle]
-        if hit.animated:
-            record["animated"] = True
-        items.append(record)
-        existing["fingerprints"] = items
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        body = yaml.safe_dump(existing, sort_keys=False, allow_unicode=True)
-        dest.write_text(FINGERPRINT_HEADER + body, encoding="utf-8")
-        identify.reload_known_fingerprints(dest)
-    except (OSError, yaml.YAMLError, TypeError, ValueError):
-        logger.info("fingerprint write failed for %s", hit.title)
+    with _FINGERPRINT_LOCK:
+        try:
+            existing: dict[str, Any] = {}
+            if dest.is_file():
+                loaded = yaml.safe_load(dest.read_text(encoding="utf-8")) or {}
+                if isinstance(loaded, dict):
+                    existing = loaded
+            items = existing.get("fingerprints")
+            if not isinstance(items, list):
+                items = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("title") or "").casefold() != hit.title.casefold():
+                    continue
+                if int(item.get("year") or 0) == hit.year:
+                    return
+            record: dict[str, Any] = {
+                "title": hit.title,
+                "year": hit.year,
+                "duration_sec": signature.feature_duration_sec,
+            }
+            if signature.feature_size_bytes:
+                record["size_bytes"] = int(signature.feature_size_bytes)
+            else:
+                # No measured size: do not let the default 250MB tolerance match
+                # unrelated discs. Content-id needles still match.
+                record["size_bytes"] = 0
+                record["size_tol_bytes"] = 0
+            if needle:
+                record["content_id_needles"] = [needle]
+            if hit.animated:
+                record["animated"] = True
+            items.append(record)
+            existing["fingerprints"] = items
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            body = yaml.safe_dump(existing, sort_keys=False, allow_unicode=True)
+            temporary = dest.with_name(f"{dest.name}.tmp")
+            temporary.write_text(FINGERPRINT_HEADER + body, encoding="utf-8")
+            os.replace(temporary, dest)
+            identify.reload_known_fingerprints(dest)
+        except (OSError, yaml.YAMLError, TypeError, ValueError):
+            logger.info("fingerprint write failed for %s", hit.title)
 
 
 def _fingerprint_dest() -> Path | None:

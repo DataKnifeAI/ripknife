@@ -8,7 +8,7 @@ return tool errors for another round; exhausted rounds stop (eject), never ask.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -184,6 +184,7 @@ class MapToolSession:
     meta_json: Path
     validate_manifest: ManifestValidator | None = None
     load_priors: PriorManifestLoader | None = None
+    env: Mapping[str, str] | None = None
     _ctx: media_match.MediaMatchContext | None = field(default=None, init=False, repr=False)
 
     def classify(self) -> media_match.MediaMatchContext:
@@ -328,7 +329,7 @@ class MapToolSession:
                     "error": "no feature duration; submit_map action=stop",
                 }
             )
-        result = disc_lookup.lookup_disc(signature)
+        result = disc_lookup.lookup_disc(signature, env=self.env)
         if result.status == "unique" and result.hits:
             hit = result.hits[0]
             ctx.movie_hint = media_match.MovieMatchHint(

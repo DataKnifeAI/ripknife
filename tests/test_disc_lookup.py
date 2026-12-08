@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import json
+import urllib.error
+from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from ripknife import disc_lookup, identify, map_tools
+
+
+@pytest.fixture(autouse=True)
+def _no_personal_fingerprints(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lookup tests must not match the operator's fingerprints.yaml."""
+    monkeypatch.setattr(identify, "KNOWN_DISC_FINGERPRINTS", ())
 
 
 def _logical_scan() -> dict:
@@ -190,8 +200,132 @@ def test_same_film_across_editions_is_unique() -> None:
             },
         ],
     )
-    assert judged.status == "unique"
-    assert judged.hits[0].title == "The Polar Express"
+    assert [hit.url for hit in judged.hits] == [
+        "https://example.test/bd",
+        "https://example.test/3d",
+        "https://example.test/4k",
+    ]
+    collapsed = disc_lookup._collapsed_result(judged)
+    assert collapsed.status == "unique"
+    assert collapsed.hits[0].title == "The Polar Express"
+
+
+def test_same_title_different_years_stay_separate() -> None:
+    signature = _signature()
+    judged = disc_lookup.judge_candidates(
+        signature,
+        [
+            {
+                "title": "The Polar Express",
+                "year": 2004,
+                "url": "https://example.test/2004",
+                "duration_sec": 6000,
+                "extras_overlap": 4,
+            },
+            {
+                "title": "The Polar Express",
+                "year": 1991,
+                "url": "https://example.test/1991",
+                "duration_sec": 6000,
+                "extras_overlap": 4,
+            },
+        ],
+    )
+    assert judged.status == "ambiguous"
+    assert {hit.year for hit in judged.hits} == {2004, 1991}
+
+
+def test_confirmation_keeps_a_readable_edition(monkeypatch) -> None:
+    signature = _signature()
+    short = disc_lookup.DiscHit(
+        title="The Polar Express",
+        year=2004,
+        url="https://example.test/bd",
+        duration_sec=6000,
+        matched=("duration",),
+        animated=True,
+    )
+    four_k = disc_lookup.DiscHit(
+        title="The Polar Express 4K",
+        year=2004,
+        url="https://example.test/4k",
+        duration_sec=6000,
+        matched=("duration",),
+        animated=True,
+    )
+    listed = disc_lookup.DiscLookupResult(
+        status="ambiguous",
+        hits=(short, four_k),
+        source="web",
+    )
+
+    def fetch(url: str) -> str:
+        if url.endswith("/4k"):
+            return "Extras 13:32 and 8:48"
+        return ""
+
+    monkeypatch.setattr(disc_lookup, "_fetch_page", fetch)
+    confirmed = disc_lookup._confirmed_on_page(signature, listed)
+    assert confirmed.status == "unique"
+    assert confirmed.hits[0].title == "The Polar Express 4K"
+    assert confirmed.cacheable is True
+
+
+def test_unreadable_pages_are_not_cached(monkeypatch) -> None:
+    signature = _signature()
+    hit = disc_lookup.DiscHit(
+        title="The Polar Express",
+        year=2004,
+        url="https://example.test/bd",
+        duration_sec=6000,
+        matched=("duration",),
+    )
+    listed = disc_lookup.DiscLookupResult(status="unique", hits=(hit,), source="web")
+    monkeypatch.setattr(disc_lookup, "_fetch_page", lambda _url: "")
+    confirmed = disc_lookup._confirmed_on_page(signature, listed)
+    assert confirmed.status == "none"
+    assert confirmed.cacheable is False
+
+
+def test_clock_token_is_not_a_prefix() -> None:
+    assert disc_lookup._page_lists_duration("15:28 and 17:04", 5 * 60 + 28) is False
+    assert disc_lookup._page_lists_duration("5:28 and 7:04", 5 * 60 + 28) is True
+    assert disc_lookup._page_lists_duration("05:28", 5 * 60 + 28) is True
+
+
+def test_page_text_does_not_set_animation(monkeypatch) -> None:
+    signature = _signature()
+    hit = disc_lookup.DiscHit(
+        title="Example Film",
+        year=2004,
+        url="https://example.test/live",
+        duration_sec=6000,
+        matched=("duration",),
+        animated=False,
+    )
+    listed = disc_lookup.DiscLookupResult(status="unique", hits=(hit,), source="web")
+    monkeypatch.setattr(
+        disc_lookup,
+        "_fetch_page",
+        lambda _url: "animated menus. Extras 13:32 and 8:48",
+    )
+    confirmed = disc_lookup._confirmed_on_page(signature, listed)
+    assert confirmed.status == "unique"
+    assert confirmed.hits[0].animated is False
+
+
+def test_private_urls_are_refused() -> None:
+    assert disc_lookup._public_http_url("http://127.0.0.1/secret") is False
+    assert disc_lookup._public_http_url("http://169.254.169.254/") is False
+    assert disc_lookup._public_http_url("http://10.1.2.3/page") is False
+    assert disc_lookup._public_http_url("file:///etc/passwd") is False
+    try:
+        disc_lookup._PublicRedirect().redirect_request(
+            None, None, 302, "Found", {}, "http://127.0.0.1/x"
+        )
+    except urllib.error.URLError:
+        return
+    raise AssertionError("private redirect was allowed")
 
 
 def test_search_prompt_leads_with_extra_clocks() -> None:
@@ -202,6 +336,9 @@ def test_search_prompt_leads_with_extra_clocks() -> None:
     assert "7:04" in prompt
     assert "1:39:56" in prompt
     assert "1991" not in prompt
+    assert "at least 2" in prompt
+    one_extra = replace(_signature(), extra_durations_sec=(812,))
+    assert "at least 1" in disc_lookup._search_prompt(one_extra)
 
 
 def test_cache_hit_does_not_call_http(tmp_path: Path) -> None:
@@ -358,3 +495,96 @@ def test_session_lookup_disc_unique(tmp_path: Path, monkeypatch) -> None:
     assert out.payload["status"] == "unique"
     assert out.payload["match"]["title"] == "Example Film"
     assert "Example Film (2004)" in out.payload["instruction"]
+
+
+def test_session_passes_mapping_env(tmp_path: Path, monkeypatch) -> None:
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "logical-volume-id.scan.json"
+    scan.write_text(json.dumps(_logical_scan()), encoding="utf-8")
+    seen: dict[str, object] = {}
+
+    def fake(*_args: object, **kwargs: object) -> disc_lookup.DiscLookupResult:
+        seen["env"] = kwargs.get("env")
+        return disc_lookup.DiscLookupResult(status="none", hits=())
+
+    monkeypatch.setattr(disc_lookup, "lookup_disc", fake)
+    session = map_tools.MapToolSession(
+        "logical-volume-id",
+        scan,
+        pending / "missing.meta.json",
+        env={"OPENROUTER_API_KEY": "from-dotenv"},
+    )
+    session.run(map_tools.TOOL_DISC, {})
+    assert seen["env"] == {"OPENROUTER_API_KEY": "from-dotenv"}
+
+
+def test_cache_restores_animated(tmp_path: Path) -> None:
+    signature = _signature()
+    cache = tmp_path / "cache.json"
+    disc_lookup._write_cache(
+        cache,
+        signature.cache_key(),
+        disc_lookup.DiscLookupResult(
+            status="unique",
+            hits=(
+                disc_lookup.DiscHit(
+                    title="The Polar Express",
+                    year=2004,
+                    url="https://example.test/polar",
+                    duration_sec=6000,
+                    matched=("duration", "extras"),
+                    animated=True,
+                ),
+            ),
+            source="web",
+        ),
+    )
+    loaded = disc_lookup._read_cache(cache, signature.cache_key())
+    assert loaded is not None
+    assert loaded.hits[0].animated is True
+
+
+def test_transport_failure_is_not_cached(tmp_path: Path) -> None:
+    signature = _signature()
+    cache = tmp_path / "cache.json"
+
+    def opener(*_args: object, **_kwargs: object) -> None:
+        raise urllib.error.URLError("down")
+
+    result = disc_lookup.lookup_disc(
+        signature,
+        env={"OPENROUTER_API_KEY": "test-openrouter-key"},
+        opener=opener,
+        cache_path=cache,
+        fingerprint_path=tmp_path / "fingerprints.yaml",
+        write_fingerprint=False,
+    )
+    assert result.status == "none"
+    assert result.cacheable is False
+    assert not cache.exists()
+
+
+def test_fingerprint_hit_keeps_animated(monkeypatch) -> None:
+    known = identify.KnownDiscFingerprint(
+        title="The Polar Express",
+        year=2004,
+        duration_sec=5996,
+        size_bytes=11397666816,
+        content_id_needles=("80000000000000012CD8000000000002",),
+        animated=True,
+    )
+    monkeypatch.setattr(identify, "match_known_fingerprint", lambda **_kwargs: known)
+    found = disc_lookup._from_fingerprint(_signature())
+    assert found is not None
+    assert found.hits[0].animated is True
+
+
+def test_personal_dir_named_configs_is_used(tmp_path: Path, monkeypatch) -> None:
+    personal = tmp_path / "configs"
+    personal.mkdir()
+    monkeypatch.setattr(
+        "ripknife.paths.config_search_dirs",
+        lambda: [personal],
+    )
+    assert disc_lookup._personal_config_dir() == personal

@@ -1077,6 +1077,7 @@ def run_map_agent(
     session.seed_context(match_ctx)
 
     merged = merge_repo_env(None if env is None else dict(env))
+    session.env = merged
     prompt = _prompt_with_disc(disc_id, scan_json, ready_yaml, tool_loop=True)
     append_map_log(f"Starting map for DISC_ID={disc_id} scan={scan_json}")
     append_map_log(
