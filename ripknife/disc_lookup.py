@@ -71,6 +71,7 @@ class DiscHit:
     url: str
     duration_sec: int
     matched: tuple[str, ...]
+    animated: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -79,6 +80,7 @@ class DiscHit:
             "url": self.url,
             "duration_sec": self.duration_sec,
             "matched": list(self.matched),
+            "animated": self.animated,
         }
 
 
@@ -191,6 +193,10 @@ def judge_candidates(
             continue
         seen.add(key)
         hits.append(hit)
+    # A page that also lists the extras beats a runtime-only page. A
+    # 100-minute listing is within 15s of many films; the extras are not.
+    if any(_corroborated(hit) for hit in hits):
+        hits = [hit for hit in hits if _corroborated(hit)]
     if len(hits) == 1:
         status = "unique"
     elif len(hits) > 1:
@@ -253,7 +259,20 @@ def _hit_from_row(signature: DiscSignature, row: dict[str, Any]) -> DiscHit | No
         url=url,
         duration_sec=duration,
         matched=tuple(matched),
+        animated=row.get("animated") is True,
     )
+
+
+def _corroborated(hit: DiscHit) -> bool:
+    return "extras" in hit.matched or "content_id" in hit.matched
+
+
+def _clock(seconds: int) -> str:
+    minutes, sec = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{sec:02d}"
+    return f"{minutes}:{sec:02d}"
 
 
 def _year(value: object, title: str) -> int | None:
@@ -340,25 +359,32 @@ def _lookup_proxy(
 
 
 def _search_prompt(signature: DiscSignature) -> str:
-    extras = ", ".join(str(item) for item in signature.extra_durations_sec) or "none"
+    extra_clocks = ", ".join(_clock(item) for item in signature.extra_durations_sec) or "none"
+    extra_seconds = ", ".join(str(item) for item in signature.extra_durations_sec) or "none"
     size = signature.feature_size_bytes if signature.feature_size_bytes else "unknown"
     content_id = signature.content_id or "unknown"
+    feature_clock = _clock(signature.feature_duration_sec)
     return (
         "Identify the commercial film on this Blu-ray from the pressed-disc "
-        "signature. The volume label is generic and is not a title.\n"
-        f"Feature duration_sec: {signature.feature_duration_sec}\n"
-        f"Extra durations_sec: {extras}\n"
+        "signature. The volume label is generic and is not a title. Search the "
+        "extra lengths first, together, not the content ID alone.\n"
+        f"Feature: {feature_clock} ({signature.feature_duration_sec} seconds)\n"
+        f"Extras: {extra_clocks} (seconds: {extra_seconds})\n"
         f"Feature size_bytes: {size}\n"
         f"AACS content ID: {content_id}\n"
-        "Search the web. Return JSON only, no markdown:\n"
+        "Search the web for a Blu-ray page that lists those extra lengths. "
+        "Return JSON only, no markdown:\n"
         '{"candidates":[{"title":"","year":1991,"url":"https://",'
-        '"duration_sec":0,"extras_overlap":0,"content_id_seen":false}]}\n'
-        f"Include a candidate only when a page states a runtime within "
-        f"{DURATION_MATCH_SEC} seconds of the feature, and put that runtime in "
-        "duration_sec. extras_overlap is how many extra durations the same page "
-        "lists. content_id_seen is true only when the page quotes the content ID. "
-        "If two films fit, return both. If none fit, return {\"candidates\":[]}. "
-        "Do not guess a title."
+        '"duration_sec":0,"extras_overlap":0,"content_id_seen":false,'
+        '"animated":false}]}\n'
+        f"duration_sec is the runtime that page states, in seconds. "
+        f"Include a candidate only when that runtime is within "
+        f"{DURATION_MATCH_SEC} seconds of the feature. "
+        "extras_overlap is how many of the extra lengths above the same page "
+        "lists (each within 15 seconds). content_id_seen is true only when the "
+        "page quotes the content ID. animated is true for a cartoon, CG film, "
+        "or other animated feature. If two films fit, return both. If none "
+        "fit, return {\"candidates\":[]}. Do not guess a title."
     )
 
 
@@ -389,7 +415,10 @@ def _load_json_object(text: str) -> dict[str, Any] | None:
 def _compact_content_id(content_id: str | None) -> str:
     if not content_id:
         return ""
-    return re.sub(r"[^0-9A-Fa-f]", "", content_id).upper()
+    text = content_id.strip()
+    if text[:2].lower() == "0x":
+        text = text[2:]
+    return re.sub(r"[^0-9A-Fa-f]", "", text).upper()
 
 
 def _personal_config_dir() -> Path | None:
@@ -530,6 +559,8 @@ def _append_fingerprint(
             record["size_tol_bytes"] = 0
         if needle:
             record["content_id_needles"] = [needle]
+        if hit.animated:
+            record["animated"] = True
         items.append(record)
         existing["fingerprints"] = items
         dest.parent.mkdir(parents=True, exist_ok=True)

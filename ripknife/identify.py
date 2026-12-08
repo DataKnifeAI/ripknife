@@ -168,6 +168,7 @@ class KnownDiscFingerprint:
     reject_titles: tuple[str, ...] = ()
     duration_tol_sec: int = 5
     size_tol_bytes: int = 250_000_000
+    animated: bool = False
 
     def display(self) -> str:
         return f"{self.title} ({self.year})"
@@ -210,6 +211,7 @@ def load_fingerprints(path: Path | None = None) -> tuple[KnownDiscFingerprint, .
                 reject_titles=tuple(str(item) for item in raw.get("reject_titles") or ()),
                 duration_tol_sec=int(raw.get("duration_tol_sec", 5)),
                 size_tol_bytes=int(raw.get("size_tol_bytes", 250_000_000)),
+                animated=bool(raw.get("animated")),
             )
         )
     return tuple(loaded)

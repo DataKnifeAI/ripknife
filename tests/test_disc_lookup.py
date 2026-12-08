@@ -99,6 +99,42 @@ def test_judge_unique_ambiguous_and_none() -> None:
     assert dropped.status == "none"
 
 
+def test_extras_beat_a_runtime_only_page() -> None:
+    signature = _signature()
+    judged = disc_lookup.judge_candidates(
+        signature,
+        [
+            {
+                "title": "Other Film",
+                "year": 2011,
+                "url": "https://example.test/other",
+                "duration_sec": 6000,
+                "extras_overlap": 0,
+            },
+            {
+                "title": "The Polar Express",
+                "year": 2004,
+                "url": "https://www.blu-ray.com/movies/The-Polar-Express-Blu-ray/390/",
+                "duration_sec": 6000,
+                "extras_overlap": 4,
+                "animated": True,
+            },
+        ],
+    )
+    assert judged.status == "unique"
+    assert judged.hits[0].title == "The Polar Express"
+    assert judged.hits[0].animated is True
+
+
+def test_search_prompt_leads_with_extra_clocks() -> None:
+    prompt = disc_lookup._search_prompt(_signature())
+    assert "13:32" in prompt
+    assert "8:48" in prompt
+    assert "5:28" in prompt
+    assert "7:04" in prompt
+    assert "1:39:56" in prompt
+
+
 def test_cache_hit_does_not_call_http(tmp_path: Path) -> None:
     signature = _signature()
     cache = tmp_path / "cache.json"

@@ -335,9 +335,13 @@ class MapToolSession:
                 title=hit.title,
                 year=hit.year,
                 runtime_min=max(1, round(hit.duration_sec / 60)),
+                animated=hit.animated,
                 source=result.source or "disc_lookup",
                 external_id=hit.url,
             )
+            from ripknife.nas import nas_share_for
+
+            share = str(nas_share_for(kind="movie", animated=hit.animated))
             shown = ctx.movie_hint.display()
             return ToolOutcome(
                 {
@@ -346,8 +350,10 @@ class MapToolSession:
                     "match": ctx.movie_hint.to_dict(),
                     "hits": [item.to_dict() for item in result.hits],
                     "cached": result.cached,
+                    "nas_share_hint": share,
                     "instruction": (
                         f"submit_map action=write with meta.title {shown!r}. "
+                        f"nas.movies true; nas.share = {share}. "
                         "Do not pick a different title."
                     ),
                 }
