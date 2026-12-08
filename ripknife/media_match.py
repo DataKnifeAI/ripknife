@@ -542,7 +542,16 @@ def _hint_from_recorded_title(
 ) -> MovieMatchHint | None:
     """Fingerprint wins; otherwise a Blu-ray title already on the scan."""
     if isinstance(fingerprint, str) and fingerprint.strip():
-        return MovieMatchHint(title=fingerprint.strip(), source="fingerprint")
+        recorded = fingerprint.strip()
+        for known in identify.KNOWN_DISC_FINGERPRINTS:
+            if recorded in (known.display(), known.title):
+                return MovieMatchHint(
+                    title=known.title,
+                    year=known.year,
+                    animated=known.animated,
+                    source="fingerprint",
+                )
+        return MovieMatchHint(title=recorded, source="fingerprint")
     if not isinstance(bluray, str) or not bluray.strip():
         return None
     if not allow_generic_bluray and identify.is_generic_disc_name(bluray):
