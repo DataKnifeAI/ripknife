@@ -293,6 +293,141 @@ def test_lookup_tv_continues_after_prior_episodes(
     assert accepted.final.action == "write"
 
 
+def _tv_manifest(disc_id: str, disc_name: str, tracks: list[dict]) -> dict:
+    return {
+        "kind": "tv_disc",
+        "meta": {
+            "id": disc_id,
+            "disc_name": disc_name,
+            "show": "Fringe",
+            "season": 1,
+        },
+        "output": {"season_dir": "Fringe/Season 1"},
+        "tracks": tracks,
+    }
+
+
+def test_lookup_tv_rejects_stop_while_an_episode_is_assigned(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A 50-minute title still has to be written; extras do not cancel the map."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [
+            (12, "The No-Brainer", 60),
+            (13, "The Transformation", 60),
+        ],
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "fringe-season-1-disc-5.scan.json"
+    meta = pending / "fringe-season-1-disc-5.meta.json"
+    payload = {
+        "disc_name": "Fringe Season 1 Disc 5",
+        "titles": [
+            {"index": 0, "duration_sec": 3017},
+            {"index": 1, "duration_sec": 11884},
+            {"index": 2, "duration_sec": 604},
+            {"index": 4, "duration_sec": 11868},
+        ],
+        "identification": {
+            "bluray_title": "Fringe Season 1 Disc 5",
+            "feature_duration_sec": 11884,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession("fringe-season-1-disc-5", scan, meta)
+    looked = session.run(map_tools.TOOL_TV, {})
+    assert [(item["index"], item["title"]) for item in looked.payload["assignment"]] == [
+        (0, "The No-Brainer"),
+    ]
+    stopped = session.run(map_tools.TOOL_SUBMIT, {"action": "stop", "reason": "extras"})
+    assert stopped.final is None
+    assert stopped.payload["ok"] is False
+    assert "The No-Brainer" in stopped.payload["error"]
+    written = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": _tv_manifest(
+                "fringe-season-1-disc-5",
+                "Fringe Season 1 Disc 5",
+                [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 0,
+                        "episode": "12",
+                        "title": "The No-Brainer",
+                    }
+                ],
+            ),
+        },
+    )
+    assert written.payload["ok"] is True
+    assert written.final is not None
+
+
+def test_lookup_tv_refuses_to_name_extras_as_episodes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A play-all plus ten-minute extras is not the next three episodes."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [
+            (9, "The Dreamscape", 60),
+            (10, "Safe", 60),
+            (11, "Bound", 60),
+        ],
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "fringe-season-1-disc-4.scan.json"
+    meta = pending / "fringe-season-1-disc-4.meta.json"
+    payload = {
+        "disc_name": "Fringe Season 1 Disc 4",
+        "titles": [
+            {"index": 0, "duration_sec": 12021},
+            {"index": 1, "duration_sec": 628},
+            {"index": 2, "duration_sec": 561},
+            {"index": 3, "duration_sec": 547},
+        ],
+        "identification": {
+            "bluray_title": "Fringe Season 1 Disc 4",
+            "feature_duration_sec": 12021,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession("fringe-season-1-disc-4", scan, meta)
+    looked = session.run(map_tools.TOOL_TV, {})
+    assert "assignment" not in looked.payload
+    assert "action=stop" in looked.payload["instruction"]
+    written = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": _tv_manifest(
+                "fringe-season-1-disc-4",
+                "Fringe Season 1 Disc 4",
+                [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 1,
+                        "episode": "09",
+                        "title": "The Dreamscape",
+                    }
+                ],
+            ),
+        },
+    )
+    assert written.payload["ok"] is False
+    assert "no title fits" in written.payload["error"]
+    stopped = session.run(map_tools.TOOL_SUBMIT, {"action": "stop"})
+    assert stopped.final is not None
+    assert stopped.final.action == "stop"
+
+
 def test_lookup_tv_keeps_season_disc_with_long_title(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

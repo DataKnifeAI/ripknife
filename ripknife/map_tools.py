@@ -366,6 +366,11 @@ class MapToolSession:
                     "\nEarlier episode titles from this season are already on "
                     "prior discs; do not map them again."
                 )
+        elif _episodes_have_runtimes(unused):
+            instruction = (
+                "No title on this disc fits an unused episode slot. "
+                "submit_map action=stop — do not map extras or the play-all as episodes."
+            )
         else:
             instruction = "Wire unused episode titles onto this disc's tracks."
         payload = {
@@ -589,6 +594,18 @@ class MapToolSession:
                     }
                 )
         if action != "write":
+            if action == "stop" and ctx.shape is media_match.DiscShape.TV and ctx.tv_episodes:
+                held = _stop_blocked_by_assignment(self.scan_json, ctx.tv_episodes)
+                if held is not None:
+                    return ToolOutcome(
+                        {
+                            "ok": False,
+                            "error": held,
+                            "instruction": (
+                                "Call submit_map action=write with those tracks only."
+                            ),
+                        }
+                    )
             note = reason if isinstance(reason, str) else None
             payload: dict[str, Any] = {"ok": True, "action": action}
             if note:
@@ -634,6 +651,33 @@ class MapToolSession:
         )
 
 
+def _episodes_have_runtimes(episodes: list[tuple]) -> bool:
+    return any(tvmaze.episode_fields(episode)[2] is not None for episode in episodes)
+
+
+def _assignment_guide(assigned: list[dict[str, Any]]) -> str:
+    lines = [
+        f"title {item['index']} = episode {int(item['episode']):02d} {item['title']}"
+        for item in assigned
+    ]
+    return "Required tracks: " + "; ".join(lines)
+
+
+def _stop_blocked_by_assignment(scan_json: Path, episodes: list[tuple]) -> str | None:
+    """Refuse to stop while a runtime assignment still has episode titles."""
+    try:
+        scan = media_match.load_scan_dict(scan_json)
+    except (OSError, TypeError, ValueError):
+        scan = {}
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    if not assigned:
+        return None
+    return (
+        "assigned episode titles are still unmapped; do not stop. "
+        + _assignment_guide(assigned)
+    )
+
+
 def _assignment_error(
     manifest: dict[str, Any],
     scan: dict[str, Any],
@@ -642,16 +686,17 @@ def _assignment_error(
     """Reject tracks that ignore a runtime assignment or invent chapter splits."""
     assigned = media_match.episode_title_assignment(scan, episodes)
     if not assigned:
+        if _episodes_have_runtimes(episodes):
+            return (
+                "no title fits an unused episode slot. "
+                "submit_map action=stop — do not map extras or the play-all as episodes."
+            )
         return None
     tracks = manifest.get("tracks")
     if not isinstance(tracks, list):
         return None
     wanted = {int(item["index"]): item for item in assigned}
-    lines = [
-        f"title {item['index']} = episode {int(item['episode']):02d} {item['title']}"
-        for item in assigned
-    ]
-    guide = "Required tracks: " + "; ".join(lines)
+    guide = _assignment_guide(assigned)
     seen: dict[int, str] = {}
     for track in tracks:
         if not isinstance(track, dict):
