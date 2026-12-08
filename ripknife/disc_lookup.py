@@ -17,7 +17,7 @@ import re
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -160,6 +160,10 @@ def lookup_disc(
         result = _lookup_proxy(proxy, signature, opener=opener)
     else:
         result = _lookup_openrouter(signature, env=source_env, opener=opener)
+    # An injected opener is a unit test. Production fetches the page and
+    # keeps a hit only when that page lists the extra lengths.
+    if opener is None and result.hits and result.source in ("web", "proxy"):
+        result = _confirmed_on_page(signature, result)
     _write_cache(cache_file, signature.cache_key(), result)
     if (
         write_fingerprint
@@ -358,6 +362,67 @@ def _lookup_proxy(
     return DiscLookupResult(status=judged.status, hits=judged.hits, source="proxy")
 
 
+def _confirmed_on_page(
+    signature: DiscSignature,
+    result: DiscLookupResult,
+) -> DiscLookupResult:
+    """Drop hits whose page does not list the extra lengths.
+
+    A runtime within 15 seconds of a 100-minute feature matches many films.
+    The extra clock times are what make one page unique.
+    """
+    clocks = [_clock(item) for item in signature.extra_durations_sec]
+    need = 1 if len(clocks) == 1 else 2
+    content_id = _compact_content_id(signature.content_id)
+    kept: list[DiscHit] = []
+    for hit in result.hits:
+        text = _fetch_page(hit.url)
+        if not text:
+            logger.info("disc lookup dropped %s: page unreadable", hit.title)
+            continue
+        found = sum(1 for clock in clocks if clock in text)
+        compact = re.sub(r"[^0-9A-Fa-f]", "", text).upper()
+        cid_seen = bool(content_id) and content_id in compact
+        if found < need and not cid_seen:
+            logger.info(
+                "disc lookup dropped %s: page lists %s/%s extras",
+                hit.title,
+                found,
+                need,
+            )
+            continue
+        matched = ["duration"]
+        if cid_seen:
+            matched.append("content_id")
+        if found:
+            matched.append("extras")
+        kept.append(replace(hit, matched=tuple(matched)))
+    if len(kept) == 1:
+        status = "unique"
+    elif len(kept) > 1:
+        status = "ambiguous"
+    else:
+        status = "none"
+    return DiscLookupResult(status=status, hits=tuple(kept), source=result.source)
+
+
+def _fetch_page(url: str) -> str:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "ripknife/disc-lookup",
+            "Accept": "text/html,application/json",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read(1_000_000)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return ""
+    return raw.decode("utf-8", "replace")
+
+
 def _search_prompt(signature: DiscSignature) -> str:
     extra_clocks = ", ".join(_clock(item) for item in signature.extra_durations_sec) or "none"
     extra_seconds = ", ".join(str(item) for item in signature.extra_durations_sec) or "none"
@@ -366,8 +431,8 @@ def _search_prompt(signature: DiscSignature) -> str:
     feature_clock = _clock(signature.feature_duration_sec)
     return (
         "Identify the commercial film on this Blu-ray from the pressed-disc "
-        "signature. The volume label is generic and is not a title. Search the "
-        "extra lengths first, together, not the content ID alone.\n"
+        "signature. The volume label is generic and is not a title. Search this "
+        f"query: Blu-ray \"{extra_clocks}\". Do not search the content ID alone.\n"
         f"Feature: {feature_clock} ({signature.feature_duration_sec} seconds)\n"
         f"Extras: {extra_clocks} (seconds: {extra_seconds})\n"
         f"Feature size_bytes: {size}\n"
