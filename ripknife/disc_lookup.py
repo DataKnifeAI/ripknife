@@ -396,7 +396,8 @@ def _confirmed_on_page(
             matched.append("content_id")
         if found:
             matched.append("extras")
-        kept.append(replace(hit, matched=tuple(matched)))
+        animated = hit.animated or "animat" in text.lower()
+        kept.append(replace(hit, matched=tuple(matched), animated=animated))
     if len(kept) == 1:
         status = "unique"
     elif len(kept) > 1:
