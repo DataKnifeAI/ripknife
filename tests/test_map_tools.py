@@ -307,6 +307,53 @@ def test_lookup_tv_continues_after_prior_episodes(
     assert accepted.payload["ok"] is True
     assert accepted.final is not None
     assert accepted.final.action == "write"
+    sloppy = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": {
+                "kind": "tv_disc",
+                "meta": {
+                    "id": "fringe-season-1-disc-3",
+                    "disc_name": "Fringe Season 1 Disc 3",
+                    "show": "Fringe",
+                    "season": 1,
+                },
+                "output": {"season_dir": "Fringe/Season 1"},
+                "tracks": [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 1,
+                        "episode": "07",
+                        "title": "In Which We Meet Mr. Jones",
+                    },
+                    {
+                        "slot": 2,
+                        "makemkv_title": 2,
+                        "episode": "08",
+                        "title": "The Equation",
+                    },
+                    {
+                        "slot": 3,
+                        "makemkv_title": 3,
+                        "split": {
+                            "cuts": [1, 9999],
+                            "outputs": [
+                                {"episode": "09", "title": "The Dreamscape"},
+                                {"episode": "10", "title": "Safe"},
+                            ],
+                        },
+                    },
+                ],
+            },
+        },
+    )
+    assert sloppy.payload["ok"] is True
+    assert sloppy.final is not None
+    written = sloppy.final.manifest
+    assert written is not None
+    assert written["tracks"][2]["split"]["cuts"] == [3012.5]
+    assert "at_seconds" not in written["tracks"][2]["split"]
 
 
 def _tv_manifest(disc_id: str, disc_name: str, tracks: list[dict]) -> dict:

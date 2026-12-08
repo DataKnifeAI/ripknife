@@ -722,6 +722,7 @@ def _assignment_error(
         item = wanted.get(raw_idx)
         if item is None:
             return f"title {raw_idx} is not an episode on this disc. " + guide
+        _stamp_assigned_cuts(track, item)
         mismatch = _split_mismatch(track, item)
         if mismatch:
             return mismatch + " " + guide
@@ -729,6 +730,34 @@ def _assignment_error(
     if missing:
         return "missing assigned episode titles. " + guide
     return None
+
+
+def _stamp_assigned_cuts(track: dict[str, Any], item: dict[str, Any]) -> None:
+    """Use the computed boundaries when the episode list is already right.
+
+    The model has to name the episodes. The cut times are measured from the
+    title duration, so a missing or invented cut list is not a different map.
+    """
+    parts = _assignment_parts(item)
+    if len(parts) < 2:
+        return
+    split = track.get("split")
+    if not isinstance(split, dict):
+        return
+    outputs = split.get("outputs")
+    if not isinstance(outputs, list) or len(outputs) != len(parts):
+        return
+    for output, part in zip(outputs, parts, strict=False):
+        if not isinstance(output, dict):
+            return
+        got = str(output.get("title") or "").strip()
+        if got.casefold() != str(part["title"]).casefold():
+            return
+    cuts = item.get("cuts") or []
+    if len(cuts) != len(parts) - 1:
+        return
+    split.pop("at_seconds", None)
+    split["cuts"] = [float(cut) for cut in cuts]
 
 
 def _split_mismatch(track: dict[str, Any], item: dict[str, Any]) -> str | None:
