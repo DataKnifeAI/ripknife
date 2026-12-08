@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from ripknife import disc_lookup, identify, map_tools
+from ripknife import disc_lookup, identify, map_tools, media_match
 
 
 @pytest.fixture(autouse=True)
@@ -615,6 +615,60 @@ def test_bluray_edition_collapses_with_4k() -> None:
     collapsed = disc_lookup._collapse_editions(hits)
     assert len(collapsed) == 1
     assert collapsed[0].title == "Example Film 4K"
+
+
+def test_numeric_title_is_a_candidate() -> None:
+    signature = _signature()
+    judged = disc_lookup.judge_candidates(
+        signature,
+        [
+            {
+                "title": "1917",
+                "year": 2019,
+                "url": "https://example.test/1917",
+                "duration_sec": 5996,
+                "extras_overlap": 2,
+            }
+        ],
+    )
+    assert judged.status == "unique"
+    assert judged.hits[0].title == "1917"
+    hint = media_match._hint_from_recorded_title(
+        None, "1917", allow_generic_bluray=False
+    )
+    assert hint is not None
+    assert hint.title == "1917"
+
+
+def test_signature_ambiguous_is_allowed() -> None:
+    text = map_tools.tool_loop_system_addon()
+    assert "lookup_disc status=ambiguous" in text
+    assert "generic volume label is not a usable title" in text
+
+
+def test_malformed_page_url_returns_empty() -> None:
+    assert disc_lookup._fetch_page("https://[broken/") == ""
+
+
+def test_page_fetch_disables_ambient_proxy(monkeypatch) -> None:
+    seen: dict[str, object] = {}
+
+    def wrapped(*handlers: object):
+        seen["handlers"] = handlers
+
+        class _Boom:
+            def open(self, *_args: object, **_kwargs: object) -> None:
+                raise urllib.error.URLError("stop")
+
+        return _Boom()
+
+    monkeypatch.setattr(urllib.request, "build_opener", wrapped)
+    assert disc_lookup._fetch_page("https://example.test/film") == ""
+    handlers = seen["handlers"]
+    assert isinstance(handlers, tuple)
+    proxies = [item for item in handlers if isinstance(item, urllib.request.ProxyHandler)]
+    assert len(proxies) == 1
+    assert proxies[0].proxies == {}
 
 
 def test_fetch_dials_the_checked_address(monkeypatch) -> None:

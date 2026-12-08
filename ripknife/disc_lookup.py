@@ -654,20 +654,23 @@ class _SafeHTTPSHandler(urllib.request.HTTPSHandler):
 
 
 def _fetch_page(url: str) -> str:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "ripknife/disc-lookup",
-            "Accept": "text/html,application/json",
-        },
-        method="GET",
-    )
+    # Empty ProxyHandler replaces the default one. These fetches dial the
+    # listing host directly, so ambient proxy credentials must not be sent there.
     opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
         _SafeHTTPHandler,
         _SafeHTTPSHandler,
         _PublicRedirect,
     )
     try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "ripknife/disc-lookup",
+                "Accept": "text/html,application/json",
+            },
+            method="GET",
+        )
         with opener.open(req, timeout=20) as resp:
             raw = resp.read(1_000_000)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):

@@ -258,7 +258,10 @@ def _tokens_are_boilerplate(tokens: list[str]) -> bool:
         if alpha:
             letter_tokens.append(alpha)
     if not letter_tokens:
-        # Digits-only labels (e.g. "01") — treat short ones as uninformative.
+        # Digits-only labels (e.g. "01") are uninformative. A single 3- or
+        # 4-digit token is a title such as "1917" or "300", not a volume id.
+        if len(tokens) == 1 and tokens[0].isdigit() and 3 <= len(tokens[0]) <= 4:
+            return False
         return len(tokens) <= 2
     return all(t in BOILERPLATE_TOKENS for t in letter_tokens)
 

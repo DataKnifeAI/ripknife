@@ -139,10 +139,11 @@ OPENROUTER_TOOLS: list[dict[str, Any]] = [
             "name": TOOL_SUBMIT,
             "description": (
                 "Finish the map. action=write with a full manifest, or stop / "
-                "ambiguous with manifest null. ambiguous is only valid when "
-                "classify_disc fail_closed is true (no strong title). A clear "
-                "bluray_title / fingerprint must use write. On validation "
-                "errors, fix and submit again — do not ask a human."
+                "ambiguous with manifest null. ambiguous is valid when "
+                "classify_disc fail_closed is true, or when lookup_disc "
+                "status=ambiguous. A usable bluray_title / fingerprint must "
+                "use write. A generic volume label is not a usable title. "
+                "On validation errors, fix and submit again — do not ask a human."
             ),
             "parameters": {
                 "type": "object",
@@ -623,11 +624,13 @@ def tool_loop_system_addon() -> str:
         "submit_map action=ambiguous. status=none: submit_map action=stop.\n"
         "- Optionally get_prior_series_manifests for multi-disc TV.\n"
         "- Finish with submit_map. Python validates; on error, fix and resubmit.\n"
-        "- Never ask a human. If unsure after tools, submit_map action=stop "
-        "(or ambiguous only when classify_disc fail_closed is true). Do not "
-        "invent titles or Episode N placeholders.\n"
-        "- Never submit_map action=ambiguous when bluray_title or "
-        "fingerprint_title is set — write the manifest instead.\n"
+        "- Never ask a human. If unsure after tools, submit_map action=stop. "
+        "action=ambiguous is valid when classify_disc fail_closed is true, or "
+        "when lookup_disc status=ambiguous. Do not invent titles or Episode N "
+        "placeholders.\n"
+        "- Never submit_map action=ambiguous when identification has a usable "
+        "bluray_title or fingerprint_title — write the manifest instead. A "
+        "generic volume label is not a usable title.\n"
         "- Do not return a bare JSON object in content while tools are available; "
         "use submit_map.\n"
     )
