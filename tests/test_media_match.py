@@ -223,6 +223,42 @@ def test_classify_feature_plus_trailer_without_recorded_duration() -> None:
     assert media_match.classify_disc_shape(data) is media_match.DiscShape.MOVIE
 
 
+def test_classify_underscore_season_play_all_is_tv() -> None:
+    """``Fringe_Season_1`` is one regex word; the long title is a play-all."""
+    data = {
+        "disc_name": "Fringe_Season_1",
+        "titles": [
+            {"index": 0, "duration_sec": 13929},
+            {"index": 1, "duration_sec": 3027},
+            {"index": 2, "duration_sec": 4898},
+            {"index": 3, "duration_sec": 731},
+        ],
+        "identification": {
+            "bluray_title": "Fringe_Season_1",
+            "feature_duration_sec": 13929,
+        },
+    }
+    assert media_match.season_from_label("Fringe_Season_1") == 1
+    assert media_match.tv_episode_cluster(data) == ()
+    assert media_match.classify_disc_shape(data) is media_match.DiscShape.TV
+
+
+def test_classify_season_feature_without_episodes_stays_ambiguous() -> None:
+    """A season label plus one theatrical title and a trailer is not a play-all."""
+    data = {
+        "disc_name": "Example",
+        "titles": [
+            {"index": 0, "duration_sec": 5700},
+            {"index": 1, "duration_sec": 400},
+        ],
+        "identification": {
+            "bluray_title": "Example Season 1",
+            "feature_duration_sec": 5700,
+        },
+    }
+    assert media_match.classify_disc_shape(data) is media_match.DiscShape.AMBIGUOUS
+
+
 def test_classify_play_all_without_season_label_is_tv() -> None:
     """Four episodes plus a playlist that sums to them stay TV without 'Season'."""
     data = {

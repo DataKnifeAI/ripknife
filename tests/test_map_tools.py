@@ -41,6 +41,44 @@ def test_session_classify_movie(tmp_path: Path) -> None:
     assert out.payload["feature_title_index"] == 1
 
 
+def test_lookup_tv_underscore_season_play_all(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Underscore season labels still look up episodes, not the play-all movie."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [(1, "Pilot"), (2, "The Same Old Story")],
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "fringe-season-1.scan.json"
+    meta = pending / "fringe-season-1.meta.json"
+    payload = {
+        "disc_name": "Fringe_Season_1",
+        "titles": [
+            {"index": 0, "duration_sec": 13929},
+            {"index": 1, "duration_sec": 3027},
+            {"index": 2, "duration_sec": 4898},
+            {"index": 3, "duration_sec": 731},
+        ],
+        "identification": {
+            "bluray_title": "Fringe_Season_1",
+            "feature_duration_sec": 13929,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession("fringe-season-1", scan, meta)
+    classified = session.run(map_tools.TOOL_CLASSIFY, {})
+    assert classified.payload["shape"] == "tv"
+    assert classified.payload["required_kind"] == "tv_disc"
+    out = session.run(map_tools.TOOL_TV, {})
+    assert out.payload["ok"] is True
+    assert out.payload["show_query"] == "Fringe"
+    assert out.payload["season"] == 1
+    assert out.payload["episodes"][0] == {"number": 1, "name": "Pilot"}
+
+
 def test_lookup_tv_keeps_season_disc_with_long_title(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

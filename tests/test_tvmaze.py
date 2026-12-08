@@ -26,6 +26,7 @@ def test_show_query_strips_season_disc() -> None:
         tvmaze.show_query_from_disc_name("DAN DA DAN: Season One - Disc Two")
         == "DAN DA DAN"
     )
+    assert tvmaze.show_query_from_disc_name("Fringe_Season_1") == "Fringe"
 
 
 def test_fetch_season_episode_names_uses_search_then_episodes() -> None:

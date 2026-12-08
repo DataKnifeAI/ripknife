@@ -20,6 +20,9 @@ from ripknife.makemkv import TitleInfo
 from ripknife.title_verify import _MIN_EPISODE_SEC, _tv_episode_cluster_indices
 
 MOVIE_FEATURE_MIN_SEC = 4800  # 80m theatrical floor (matches models movie defaults)
+# A season disc whose longest title is this long is a play-all. MakeMKV often
+# lists that playlist plus only some episodes, so they are not an equal cluster.
+SEASON_PLAY_ALL_MIN_SEC = 3 * 3600
 # Near-equal titles at or above this are multiple features, not episodes.
 # Independent of MOVIE_FEATURE_MIN_SEC so an 80–89m season set stays a cluster.
 EPISODE_CLUSTER_MAX_SEC = 5400
@@ -148,6 +151,11 @@ def load_meta_dict(meta_json: Path | None) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def label_words(label: str) -> str:
+    """Blu-ray metadata joins words with underscores (``Fringe_Season_1``)."""
+    return (label or "").replace("_", " ")
 
 
 def disc_label(scan: dict[str, Any], meta: dict[str, Any] | None = None) -> str:
@@ -286,13 +294,42 @@ def feature_is_episode_play_all(
     return abs(total - feature) <= slack
 
 
+def feature_is_season_play_all(
+    scan: dict[str, Any],
+    feature: int | None,
+    *,
+    season_label: bool,
+) -> bool:
+    """True when a season label's longest title is a multi-hour playlist.
+
+    ``feature_is_episode_play_all`` needs three near-equal episodes that sum
+    to the playlist. A disc can list the play-all, one long pilot, one
+    episode, and a short extra — no equal cluster, and the playlist is longer
+    than those titles. Three hours on a season disc is not one film.
+    """
+    if not season_label or feature is None or feature < SEASON_PLAY_ALL_MIN_SEC:
+        return False
+    for row in title_rows(scan):
+        if not isinstance(row, dict):
+            continue
+        try:
+            dur = int(row.get("duration_sec") or 0)
+        except (TypeError, ValueError):
+            continue
+        if abs(dur - feature) <= 60:
+            continue
+        if dur >= _MIN_EPISODE_SEC:
+            return True
+    return False
+
+
 def classify_disc_shape(
     scan: dict[str, Any],
     meta: dict[str, Any] | None = None,
 ) -> DiscShape:
     meta = meta or {}
     label = disc_label(scan, meta)
-    season_label = bool(_SEASON_PACKAGING_RE.search(label))
+    season_label = bool(_SEASON_PACKAGING_RE.search(label_words(label)))
     movie_outlier = has_movie_feature_outlier(scan, meta)
     cluster = tv_episode_cluster(scan)
 
@@ -321,7 +358,11 @@ def classify_disc_shape(
     if movie_outlier and not season_label:
         return DiscShape.MOVIE
     if season_label and movie_outlier:
-        return DiscShape.TV if cluster else DiscShape.AMBIGUOUS
+        if cluster or feature_is_season_play_all(
+            scan, feature, season_label=True
+        ):
+            return DiscShape.TV
+        return DiscShape.AMBIGUOUS
     if cluster and not movie_outlier:
         return DiscShape.TV
     if (
@@ -335,7 +376,7 @@ def classify_disc_shape(
 
 
 def season_from_label(label: str) -> int | None:
-    match = _SEASON_LABEL_RE.search(label or "")
+    match = _SEASON_LABEL_RE.search(label_words(label))
     if not match:
         return None
     token = match.group(1).casefold()

@@ -36,7 +36,7 @@ _DISC_TAIL_RE = re.compile(
 
 def show_query_from_disc_name(disc_name: str) -> str:
     """Strip season/disc tails: ``DAN DA DAN: Season One - Disc Two`` → ``DAN DA DAN``."""
-    text = (disc_name or "").strip()
+    text = (disc_name or "").strip().replace("_", " ")
     if not text:
         return ""
     text = _DISC_NOISE_RE.sub("", text)
