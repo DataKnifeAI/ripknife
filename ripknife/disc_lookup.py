@@ -425,32 +425,22 @@ def _fetch_page(url: str) -> str:
 
 
 def _search_prompt(signature: DiscSignature) -> str:
-    extra_clocks = ", ".join(_clock(item) for item in signature.extra_durations_sec) or "none"
-    extra_seconds = ", ".join(str(item) for item in signature.extra_durations_sec) or "none"
-    size = signature.feature_size_bytes if signature.feature_size_bytes else "unknown"
-    content_id = signature.content_id or "unknown"
+    quoted = " ".join(f'"{_clock(item)}"' for item in signature.extra_durations_sec)
     feature_clock = _clock(signature.feature_duration_sec)
+    # The example year used to be 1991, and the web plugin searched that year
+    # instead of the extra lengths. Keep the example free of a real year.
     return (
-        "Identify the commercial film on this Blu-ray from the pressed-disc "
-        "signature. The volume label is generic and is not a title. Search this "
-        f"query: Blu-ray \"{extra_clocks}\". Do not search the content ID alone.\n"
-        f"Feature: {feature_clock} ({signature.feature_duration_sec} seconds)\n"
-        f"Extras: {extra_clocks} (seconds: {extra_seconds})\n"
-        f"Feature size_bytes: {size}\n"
-        f"AACS content ID: {content_id}\n"
-        "Search the web for a Blu-ray page that lists those extra lengths. "
-        "Return JSON only, no markdown:\n"
-        '{"candidates":[{"title":"","year":1991,"url":"https://",'
-        '"duration_sec":0,"extras_overlap":0,"content_id_seen":false,'
-        '"animated":false}]}\n'
-        f"duration_sec is the runtime that page states, in seconds. "
-        f"Include a candidate only when that runtime is within "
-        f"{DURATION_MATCH_SEC} seconds of the feature. "
-        "extras_overlap is how many of the extra lengths above the same page "
-        "lists (each within 15 seconds). content_id_seen is true only when the "
-        "page quotes the content ID. animated is true for a cartoon, CG film, "
-        "or other animated feature. If two films fit, return both. If none "
-        "fit, return {\"candidates\":[]}. Do not guess a title."
+        f"Search query: Blu-ray {quoted}\n"
+        "The volume label is not a title. Return JSON only.\n"
+        '{"candidates":[{"title":"","year":null,"url":"https://",'
+        '"duration_sec":0,"animated":false}]}\n'
+        f"Feature length is {feature_clock} ({signature.feature_duration_sec} "
+        "seconds). Include a candidate only when the page lists at least two "
+        "of those extra clock times and its runtime is within "
+        f"{DURATION_MATCH_SEC} seconds of {signature.feature_duration_sec}. "
+        "duration_sec is that page runtime in seconds. animated is true for a "
+        "cartoon or animated feature. If two films fit, return both. If none, "
+        'return {"candidates":[]}.'
     )
 
 

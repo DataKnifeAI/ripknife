@@ -166,6 +166,7 @@ def test_search_prompt_leads_with_extra_clocks() -> None:
     assert "5:28" in prompt
     assert "7:04" in prompt
     assert "1:39:56" in prompt
+    assert "1991" not in prompt
 
 
 def test_cache_hit_does_not_call_http(tmp_path: Path) -> None:
