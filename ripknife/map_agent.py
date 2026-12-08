@@ -802,30 +802,105 @@ def _prompt_with_disc(
     return "".join(parts)
 
 
-def _episode_titles_from_yaml(path: Path) -> set[str]:
+def _episode_number(raw: object) -> int | None:
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 1 else None
+    if isinstance(raw, str) and raw.strip().isdigit():
+        number = int(raw.strip())
+        return number if number >= 1 else None
+    return None
+
+
+def _library_episode_is_short(data: dict, episode: object, title: str) -> bool:
+    """True when the copied file is an extra wearing an episode name.
+
+    A missing file is not short: the episode may already have been moved.
+    """
+    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+    nas = data.get("nas") if isinstance(data.get("nas"), dict) else {}
+    show = meta.get("show")
+    season = meta.get("season")
+    share = nas.get("share")
+    subdir = nas.get("subdir") or (f"Season {season}" if season else None)
+    number = _episode_number(episode)
+    if (
+        not isinstance(show, str)
+        or not isinstance(season, int)
+        or isinstance(season, bool)
+        or not isinstance(share, str)
+        or not subdir
+        or number is None
+    ):
+        return False
+    from ripknife.runner import episode_filename
+
+    path = Path(share) / str(subdir) / episode_filename(show, season, str(number), title)
+    try:
+        size = path.stat().st_size if path.is_file() else None
+    except OSError:
+        return False
+    if size is None:
+        return False
+    return size < 1_000_000_000
+
+
+def _episode_rows_from_yaml(
+    path: Path,
+) -> tuple[list[tuple[int, str, bool]], set[str]]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
-        return set()
+        return [], set()
     if not isinstance(data, dict):
-        return set()
-    titles: set[str] = set()
+        return [], set()
+    rows: list[tuple[int, str, bool]] = []
+    unnumbered: set[str] = set()
+
+    def add(episode: object, title: object) -> None:
+        if not isinstance(title, str) or not title.strip():
+            return
+        name = title.strip()
+        short = _library_episode_is_short(data, episode, name)
+        number = _episode_number(episode)
+        if number is None:
+            if not short:
+                unnumbered.add(name.casefold())
+            return
+        rows.append((number, name.casefold(), short))
+
     for track in data.get("tracks") or []:
         if not isinstance(track, dict):
             continue
-        title = track.get("title")
-        if isinstance(title, str) and title.strip():
-            titles.add(title.strip().casefold())
+        add(track.get("episode"), track.get("title"))
         split = track.get("split")
         if not isinstance(split, dict):
             continue
         for output in split.get("outputs") or []:
-            if not isinstance(output, dict):
-                continue
-            out_title = output.get("title")
-            if isinstance(out_title, str) and out_title.strip():
-                titles.add(out_title.strip().casefold())
-    return titles
+            if isinstance(output, dict):
+                add(output.get("episode"), output.get("title"))
+    return rows, unnumbered
+
+
+def _trusted_episode_titles(rows: list[tuple[int, str, bool]]) -> set[str]:
+    """Titles from episode 1 up to the first gap or short extra.
+
+    A later full file keeps a wrong number when earlier numbers were extras.
+    Those names must not block the real episodes.
+    """
+    by_number: dict[int, list[tuple[str, bool]]] = {}
+    for number, title, short in rows:
+        by_number.setdefault(number, []).append((title, short))
+    trusted: set[str] = set()
+    number = 1
+    while number in by_number:
+        group = by_number[number]
+        if all(short for _title, short in group):
+            break
+        trusted.update(title for title, short in group if not short)
+        number += 1
+    return trusted
 
 
 def _prior_role_label(disc_id: str, stem: str) -> str:
@@ -867,12 +942,17 @@ def _prior_continuation_note(disc_id: str, paths: list[Path]) -> str:
 
 
 def _prior_series_episode_titles(disc_id: str) -> set[str]:
-    titles: set[str] = set()
+    rows: list[tuple[int, str, bool]] = []
+    unnumbered: set[str] = set()
     for path in find_similar_series_manifests(disc_id):
         if not media_match.episode_numbering_season(disc_id, path.stem):
             continue
-        titles |= _episode_titles_from_yaml(path)
-    return titles
+        file_rows, file_plain = _episode_rows_from_yaml(path)
+        rows.extend(file_rows)
+        unnumbered |= file_plain
+    if not rows:
+        return unnumbered
+    return _trusted_episode_titles(rows) | unnumbered
 
 
 def _track_episode_titles(model: TvDiscManifest) -> list[str]:

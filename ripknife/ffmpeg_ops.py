@@ -329,6 +329,8 @@ def extract_chapter(
 
 def split_at(src: Path, config: SplitConfig, dest_dir: Path, dry_run: bool = False) -> list[Path]:
     dest_dir.mkdir(parents=True, exist_ok=True)
+    if len(config.outputs) != 2 or config.cuts:
+        return _split_many(src, config, dest_dir, dry_run=dry_run)
     first, second = config.outputs
     out1 = dest_dir / f"part_{first.episode}.mkv"
     out2 = dest_dir / f"part_{second.episode}.mkv"
@@ -378,6 +380,33 @@ def split_at(src: Path, config: SplitConfig, dest_dir: Path, dry_run: bool = Fal
         check=True,
     )
     return [out1, out2]
+
+
+def _split_many(
+    src: Path,
+    config: SplitConfig,
+    dest_dir: Path,
+    *,
+    dry_run: bool = False,
+) -> list[Path]:
+    """Remux one file into N episode files at ``config.boundaries()``."""
+    points = [0.0, *config.boundaries()]
+    paths: list[Path] = []
+    for index, output in enumerate(config.outputs):
+        dest = dest_dir / f"part_{output.episode}.mkv"
+        paths.append(dest)
+        if dry_run:
+            continue
+        start = points[index]
+        cmd = ["ffmpeg", "-y"]
+        if start > 0:
+            cmd += ["-ss", str(start)]
+        cmd += ["-i", str(src), "-map", "0", "-map", "-0:d", "-c", "copy", "-reset_timestamps", "1"]
+        if index + 1 < len(points):
+            cmd += ["-t", str(points[index + 1] - start)]
+        cmd.append(str(dest))
+        subprocess.run(cmd, capture_output=True, check=True)
+    return paths
 
 
 def extract_slice(

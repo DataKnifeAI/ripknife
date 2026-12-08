@@ -188,6 +188,7 @@ def test_lookup_tv_continues_after_prior_episodes(
             (7, "In Which We Meet Mr. Jones", 60),
             (8, "The Equation", 60),
             (9, "The Dreamscape", 60),
+            (10, "Safe", 60),
         ],
     )
     pending = tmp_path / "staging" / "pending"
@@ -226,12 +227,16 @@ def test_lookup_tv_continues_after_prior_episodes(
     out = session.run(map_tools.TOOL_TV, {})
     assert out.payload["ok"] is True
     assert out.payload["episodes"][0]["name"] == "In Which We Meet Mr. Jones"
-    assert [(item["index"], item["title"]) for item in out.payload["assignment"]] == [
-        (1, "In Which We Meet Mr. Jones"),
-        (2, "The Equation"),
+    assert [
+        (item["index"], [part["title"] for part in item["parts"]])
+        for item in out.payload["assignment"]
+    ] == [
+        (1, ["In Which We Meet Mr. Jones"]),
+        (2, ["The Equation"]),
+        (3, ["The Dreamscape", "Safe"]),
     ]
     assert "prior discs" in out.payload["instruction"]
-    assert "title 3" not in out.payload["instruction"]
+    assert "split at" in out.payload["instruction"]
     reused = session.run(
         map_tools.TOOL_SUBMIT,
         {
@@ -283,6 +288,17 @@ def test_lookup_tv_continues_after_prior_episodes(
                         "makemkv_title": 2,
                         "episode": "08",
                         "title": "The Equation",
+                    },
+                    {
+                        "slot": 3,
+                        "makemkv_title": 3,
+                        "split": {
+                            "at_seconds": 3012.5,
+                            "outputs": [
+                                {"episode": "09", "title": "The Dreamscape"},
+                                {"episode": "10", "title": "Safe"},
+                            ],
+                        },
                     },
                 ],
             },

@@ -347,19 +347,12 @@ class MapToolSession:
                 "submit_map action=stop — do not reuse those titles."
             )
         elif assignment:
-            lines = [
-                (
-                    f"title {item['index']} = episode {item['episode']:02d} "
-                    f"{item['title']}"
-                )
-                for item in assignment
-            ]
             instruction = (
-                "Map only these whole titles, one track each, in episode order. "
-                "Skip the play-all and every unmatched title. A title longer "
-                "than one episode slot is a joined playlist; leave it unmatched. "
-                "Do not use extract_chapter or split; this scan has no chapter list.\n"
-                + "\n".join(lines)
+                "Map only these titles, in episode order. One episode is one "
+                "track. A line that says split at is one track: set split.outputs "
+                "to those episodes in order and split at those seconds. Skip every "
+                "title that is not listed. Do not use extract_chapter.\n"
+                + _assignment_guide(assignment)
             )
             if len(unused) < len(episodes):
                 instruction += (
@@ -655,11 +648,28 @@ def _episodes_have_runtimes(episodes: list[tuple]) -> bool:
     return any(tvmaze.episode_fields(episode)[2] is not None for episode in episodes)
 
 
+def _assignment_parts(item: dict[str, Any]) -> list[dict[str, Any]]:
+    parts = item.get("parts")
+    if isinstance(parts, list) and parts:
+        return [part for part in parts if isinstance(part, dict)]
+    return [{"episode": item["episode"], "title": item["title"]}]
+
+
 def _assignment_guide(assigned: list[dict[str, Any]]) -> str:
-    lines = [
-        f"title {item['index']} = episode {int(item['episode']):02d} {item['title']}"
-        for item in assigned
-    ]
+    lines = []
+    for item in assigned:
+        parts = _assignment_parts(item)
+        if len(parts) == 1:
+            part = parts[0]
+            lines.append(
+                f"title {item['index']} = episode {int(part['episode']):02d} {part['title']}"
+            )
+            continue
+        names = " + ".join(
+            f"episode {int(part['episode']):02d} {part['title']}" for part in parts
+        )
+        cuts = ", ".join(str(int(float(cut))) for cut in item.get("cuts") or [])
+        lines.append(f"title {item['index']} = {names} (split at {cuts}s)")
     return "Required tracks: " + "; ".join(lines)
 
 
@@ -697,35 +707,69 @@ def _assignment_error(
         return None
     wanted = {int(item["index"]): item for item in assigned}
     guide = _assignment_guide(assigned)
-    seen: dict[int, str] = {}
+    seen: set[int] = set()
     for track in tracks:
         if not isinstance(track, dict):
             continue
-        if track.get("extract_chapter") or track.get("split"):
-            return (
-                "do not extract_chapter or split; this scan has no chapter list. "
-                + guide
-            )
+        if track.get("extract_chapter"):
+            return "do not extract_chapter; this scan has no chapter list. " + guide
         raw_idx = track.get("makemkv_title")
         if not isinstance(raw_idx, int) or isinstance(raw_idx, bool):
             continue
-        title = str(track.get("title") or "").strip()
         if raw_idx in seen:
             return f"title {raw_idx} is mapped more than once. " + guide
-        seen[raw_idx] = title
+        seen.add(raw_idx)
         item = wanted.get(raw_idx)
         if item is None:
-            return (
-                f"title {raw_idx} is not an episode on this disc. " + guide
-            )
-        if title.casefold() != str(item["title"]).casefold():
-            return (
-                f"title {raw_idx} is {item['title']}, not {title or '(blank)'}. "
-                + guide
-            )
+            return f"title {raw_idx} is not an episode on this disc. " + guide
+        mismatch = _split_mismatch(track, item)
+        if mismatch:
+            return mismatch + " " + guide
     missing = [idx for idx in wanted if idx not in seen]
     if missing:
         return "missing assigned episode titles. " + guide
+    return None
+
+
+def _split_mismatch(track: dict[str, Any], item: dict[str, Any]) -> str | None:
+    """Return an error when this track does not carry the assigned episodes."""
+    parts = _assignment_parts(item)
+    index = item["index"]
+    if len(parts) == 1:
+        if track.get("split"):
+            return f"title {index} is one episode; do not split it."
+        title = str(track.get("title") or "").strip()
+        wanted = str(parts[0]["title"])
+        if title.casefold() != wanted.casefold():
+            return f"title {index} is {wanted}, not {title or '(blank)'}."
+        return None
+    split = track.get("split")
+    if not isinstance(split, dict):
+        return f"title {index} holds {len(parts)} episodes; split it."
+    outputs = split.get("outputs")
+    if not isinstance(outputs, list) or len(outputs) != len(parts):
+        return f"title {index} must split into {len(parts)} episodes."
+    for output, part in zip(outputs, parts, strict=False):
+        if not isinstance(output, dict):
+            return f"title {index} split output is not an episode."
+        got = str(output.get("title") or "").strip()
+        wanted = str(part["title"])
+        if got.casefold() != wanted.casefold():
+            return f"title {index} split is {wanted}, not {got or '(blank)'}."
+    cuts = item.get("cuts") or []
+    bounds = split.get("cuts")
+    if not isinstance(bounds, list) or not bounds:
+        at_seconds = split.get("at_seconds")
+        bounds = [at_seconds] if at_seconds is not None else []
+    if len(bounds) != len(cuts):
+        return f"title {index} split cuts do not match the episode boundaries."
+    for got, want in zip(bounds, cuts, strict=False):
+        try:
+            delta = abs(float(got) - float(want))
+        except (TypeError, ValueError):
+            return f"title {index} split cuts must be seconds."
+        if delta > 30:
+            return f"title {index} split is off by more than 30 seconds."
     return None
 
 

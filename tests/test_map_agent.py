@@ -801,6 +801,39 @@ def test_prior_titles_stay_inside_the_current_season(
     assert season_one == {"home"}
 
 
+def test_prior_titles_stop_at_a_gap_or_short_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A missing number or a short extra drops every later episode name."""
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    share = tmp_path / "library"
+    extra = share / "Season 1" / "Show - 1x09 - Extra.mkv"
+    extra.parent.mkdir(parents=True)
+    extra.write_bytes(b"x" * 100)
+    (done / "cr-gap-show-s1-d1.yaml").write_text(
+        "kind: tv_disc\n"
+        "meta:\n  show: Show\n  season: 1\n"
+        "nas:\n  share: " + str(share) + "\n  subdir: Season 1\n"
+        "tracks:\n- episode: '01'\n  title: Pilot\n- episode: '02'\n  title: Next\n",
+        encoding="utf-8",
+    )
+    (done / "cr-gap-show-s1-d2.yaml").write_text(
+        "kind: tv_disc\n"
+        "meta:\n  show: Show\n  season: 1\n"
+        "nas:\n  share: " + str(share) + "\n  subdir: Season 1\n"
+        "tracks:\n- episode: '09'\n  title: Extra\n- episode: '12'\n  title: Later\n",
+        encoding="utf-8",
+    )
+    (done / "cr-gap-show-s1-d4.yaml").write_text(
+        "kind: tv_disc\ntracks:\n- episode: '04'\n  title: Skipped\n",
+        encoding="utf-8",
+    )
+    trusted = map_agent._prior_series_episode_titles("cr-gap-show-s1-d3")
+    assert trusted == {"pilot", "next"}
+
+
 def test_prior_prompt_does_not_continue_other_seasons(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

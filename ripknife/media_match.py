@@ -313,6 +313,71 @@ def _duration_fits_slot(duration_sec: int, runtime_min: int) -> bool:
     return floor <= duration_sec <= ceiling
 
 
+def _typical_program_sec(runtime_min: int) -> int:
+    """Disc program is shorter than the broadcast slot.
+
+    An hour-long slot is about 50 minutes on the disc. A 90-minute-or-longer
+    slot is a pilot, about two thirds of the listed runtime.
+    """
+    if runtime_min >= 90:
+        return int(runtime_min * 60 * 0.68)
+    return runtime_min * 50
+
+
+def _even_span_length(duration_sec: int, episodes: list[tuple[int, str, int]]) -> int:
+    """How many equal-length episodes this title holds.
+
+    One slot uses the loose floor and ceiling. Two or more must be the same
+    program length, so a pilot mixed with hour-long episodes is not split
+    into equal pieces.
+    """
+    if not episodes:
+        return 0
+    if _duration_fits_slot(duration_sec, int(episodes[0][2])):
+        return 1
+    acc = 0
+    matched = 0
+    for count, episode in enumerate(episodes, start=1):
+        acc += _typical_program_sec(int(episode[2]))
+        slack = 120 * count
+        if abs(duration_sec - acc) <= slack:
+            matched = count
+        if acc > duration_sec + slack:
+            break
+    if matched < 2:
+        return 0
+    lengths = [_typical_program_sec(int(episode[2])) for episode in episodes[:matched]]
+    if max(lengths) - min(lengths) > 120:
+        return 0
+    return matched
+
+
+def _assignment_row(
+    index: int,
+    duration_sec: int,
+    chosen: list[tuple[int, str, int]],
+) -> dict[str, Any]:
+    parts = [
+        {"episode": number, "title": name, "runtime_min": runtime_min}
+        for number, name, runtime_min in chosen
+    ]
+    cuts = (
+        [round(duration_sec * part / len(parts), 1) for part in range(1, len(parts))]
+        if len(parts) > 1
+        else []
+    )
+    first = parts[0]
+    return {
+        "index": index,
+        "duration_sec": duration_sec,
+        "episode": first["episode"],
+        "title": first["title"],
+        "runtime_min": first["runtime_min"],
+        "parts": parts,
+        "cuts": cuts,
+    }
+
+
 def episode_title_assignment(
     scan: dict[str, Any],
     episodes: list[tuple],
@@ -332,60 +397,126 @@ def episode_title_assignment(
         return []
     feature = feature_duration_sec(scan)
     feat_idx = feature_title_index(scan, feature) if feature is not None else None
-    candidates: list[tuple[int, int]] = []
+    measured: list[tuple[int, int, int]] = []
     for row in title_rows(scan):
         if not isinstance(row, dict) or "index" not in row:
             continue
         try:
             idx = int(row["index"])
             dur = int(row.get("duration_sec") or 0)
+            size = int(row.get("size_bytes") or 0)
         except (TypeError, ValueError):
             continue
         if dur < _MIN_EPISODE_SEC:
             continue
-        if feat_idx is not None and idx == feat_idx:
-            continue
-        if feature is not None and abs(dur - feature) <= 60:
-            continue
-        candidates.append((idx, dur))
-    if not candidates:
+        measured.append((idx, dur, size))
+    if not measured:
         return []
-    runtimes = {episode[2] for episode in parsed}
-    if len(runtimes) == 1:
-        ordered_eps = sorted(parsed, key=lambda episode: episode[0])
-        ordered_titles = sorted(candidates, key=lambda item: item[0])
-    else:
-        ordered_eps = sorted(parsed, key=lambda episode: (-int(episode[2] or 0), episode[0]))
-        ordered_titles = sorted(candidates, key=lambda item: (-item[1], item[0]))
-    # A 12-minute extra is not a 60-minute episode. The pilot slot can be
-    # 120 minutes for an 82-minute program, so the floor stays loose.
-    # A title longer than the slot is a joined playlist, not that episode.
-    remaining = list(ordered_titles)
+    ordered_eps = sorted(parsed, key=lambda episode: episode[0])
+    if len({episode[2] for episode in parsed}) == 1:
+        return _assign_even_episodes(ordered_eps, measured)
+    singles = [
+        (idx, dur)
+        for idx, dur, _size in measured
+        if feat_idx is None or idx != feat_idx
+        if feature is None or abs(dur - feature) > 60
+    ]
+    return _assign_uneven_slots(ordered_eps, singles)
+
+
+def _assign_uneven_slots(
+    episodes: list[tuple[int, str, int]],
+    titles: list[tuple[int, int]],
+) -> list[dict[str, Any]]:
+    """Longest slot takes the longest title. A mixed-length play-all stays out."""
+    if not titles:
+        return []
+    ordered_eps = sorted(episodes, key=lambda episode: (-int(episode[2]), episode[0]))
+    remaining = sorted(titles, key=lambda item: (-item[1], item[0]))
     assigned: list[dict[str, Any]] = []
     for episode in ordered_eps:
-        number, name, runtime_min = episode
         choice = next(
-            (
-                item
-                for item in remaining
-                if _duration_fits_slot(item[1], int(runtime_min or 0))
-            ),
+            (item for item in remaining if _duration_fits_slot(item[1], int(episode[2]))),
             None,
         )
         if choice is None:
             continue
         remaining.remove(choice)
-        idx, dur = choice
-        assigned.append(
-            {
-                "index": idx,
-                "duration_sec": dur,
-                "episode": number,
-                "title": name,
-                "runtime_min": runtime_min,
-            }
-        )
+        assigned.append(_assignment_row(choice[0], choice[1], [episode]))
     assigned.sort(key=lambda item: int(item["episode"]))
+    return assigned
+
+
+def _assign_even_episodes(
+    episodes: list[tuple[int, str, int]],
+    titles: list[tuple[int, int, int]],
+) -> list[dict[str, Any]]:
+    """Split a joined file when it is the only copy of those episodes.
+
+    A play-all that merely repeats titles already listed on their own is
+    skipped. A play-all that is longer than those titles is the source for
+    every episode on the disc, including the ones MakeMKV did not break out.
+    Separate episodes of the same length stay. A later title with the same
+    byte size is a second copy of an earlier one.
+    """
+    if not titles:
+        return []
+    longest = max(titles, key=lambda item: (item[1], -item[0]))
+    play_count = _even_span_length(longest[1], episodes)
+    if play_count < 2:
+        return _assign_single_episodes(episodes, titles)
+    unique = [
+        item
+        for item in titles
+        if item[0] == longest[0] or abs(item[1] - longest[1]) > 60
+    ]
+    others = [item for item in unique if item[0] != longest[0]]
+    covered = [item for item in others if _even_span_length(item[1], episodes) >= 1]
+    covered_sum = sum(dur for _idx, dur, _size in covered)
+    one_program = _typical_program_sec(int(episodes[0][2]))
+    if play_count >= 2 and abs(covered_sum - longest[1]) <= 180:
+        sources = covered
+    elif play_count >= 2 and covered_sum < longest[1] - one_program // 2:
+        sources = [longest]
+    elif play_count >= 2 and not covered:
+        sources = [longest]
+    else:
+        sources = covered
+    sources = [(index, duration) for index, duration, _size in sources]
+    sources.sort(key=lambda item: item[0])
+    remaining = list(episodes)
+    assigned: list[dict[str, Any]] = []
+    for index, duration in sources:
+        count = _even_span_length(duration, remaining)
+        if count < 1:
+            continue
+        assigned.append(_assignment_row(index, duration, remaining[:count]))
+        remaining = remaining[count:]
+    return assigned
+
+
+def _assign_single_episodes(
+    episodes: list[tuple[int, str, int]],
+    titles: list[tuple[int, int, int]],
+) -> list[dict[str, Any]]:
+    """One catalog slot per episode-length title, in disc order."""
+    seen_sizes: set[int] = set()
+    sources: list[tuple[int, int]] = []
+    for index, duration, size in sorted(titles, key=lambda item: item[0]):
+        if _even_span_length(duration, episodes) != 1:
+            continue
+        if size > 0 and size in seen_sizes:
+            continue
+        if size > 0:
+            seen_sizes.add(size)
+        sources.append((index, duration))
+    remaining = list(episodes)
+    assigned: list[dict[str, Any]] = []
+    for index, duration in sources:
+        if not remaining:
+            break
+        assigned.append(_assignment_row(index, duration, remaining[:1]))
+        remaining = remaining[1:]
     return assigned
 
 

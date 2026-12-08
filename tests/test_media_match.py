@@ -248,8 +248,8 @@ def test_episode_assignment_pairs_longest_slot_with_longest_title() -> None:
     ]
 
 
-def test_episode_assignment_skips_joined_playlist() -> None:
-    """A 100-minute file is two episodes, not the next 60-minute slot."""
+def test_episode_assignment_splits_joined_playlist() -> None:
+    """A 100-minute file is the next two episodes, not one slot and not a skip."""
     scan = {
         "titles": [
             {"index": 0, "duration_sec": 12006},
@@ -266,10 +266,49 @@ def test_episode_assignment_skips_joined_playlist() -> None:
         (10, "Safe", 60),
     ]
     assigned = media_match.episode_title_assignment(scan, episodes)
-    assert [(item["index"], item["episode"], item["title"]) for item in assigned] == [
-        (1, 7, "In Which We Meet Mr. Jones"),
-        (2, 8, "The Equation"),
+    assert [
+        (item["index"], [part["episode"] for part in item["parts"]]) for item in assigned
+    ] == [
+        (1, [7]),
+        (2, [8]),
+        (3, [9, 10]),
     ]
+    assert assigned[2]["cuts"] == [3012.5]
+
+
+def test_episode_assignment_splits_a_play_all_with_no_parts() -> None:
+    """Four episodes that exist only as the play-all are cut out of that file."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 12021},
+            {"index": 1, "duration_sec": 628},
+            {"index": 2, "duration_sec": 561},
+            {"index": 3, "duration_sec": 547},
+        ],
+        "identification": {"feature_duration_sec": 12021},
+    }
+    episodes = [(number, f"Episode {number}", 60) for number in range(11, 15)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert len(assigned) == 1
+    assert assigned[0]["index"] == 0
+    assert [part["episode"] for part in assigned[0]["parts"]] == [11, 12, 13, 14]
+    assert len(assigned[0]["cuts"]) == 3
+
+
+def test_episode_assignment_prefers_play_all_over_one_part() -> None:
+    """One separate title plus a four-episode play-all is the whole play-all."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 3017},
+            {"index": 1, "duration_sec": 11884},
+            {"index": 4, "duration_sec": 11868},
+        ],
+        "identification": {"feature_duration_sec": 11884},
+    }
+    episodes = [(number, f"Episode {number}", 60) for number in range(15, 19)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [item["index"] for item in assigned] == [1]
+    assert [part["episode"] for part in assigned[0]["parts"]] == [15, 16, 17, 18]
 
 
 def test_episode_assignment_keeps_order_when_runtimes_match() -> None:
@@ -286,6 +325,29 @@ def test_episode_assignment_keeps_order_when_runtimes_match() -> None:
     assert [(item["index"], item["episode"]) for item in assigned] == [
         (1, 1),
         (2, 2),
+    ]
+
+
+def test_episode_assignment_keeps_same_length_episodes() -> None:
+    """Equal episode titles are not copies of a play-all. Same byte size is."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2637, "size_bytes": 100},
+            {"index": 1, "duration_sec": 2636, "size_bytes": 200},
+            {"index": 2, "duration_sec": 2637, "size_bytes": 300},
+            {"index": 5, "duration_sec": 2637, "size_bytes": 100},
+            {"index": 6, "duration_sec": 340, "size_bytes": 10},
+            {"index": 7, "duration_sec": 2637, "size_bytes": 400},
+        ],
+        "identification": {"feature_duration_sec": 2637},
+    }
+    episodes = [(number, f"Episode {number}", 60) for number in range(1, 9)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (7, 4),
     ]
 
 

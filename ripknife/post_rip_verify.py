@@ -74,12 +74,10 @@ def _split_expected_duration(
     split_config: SplitConfig,
     episode: str,
 ) -> int | None:
-    first_ep, second_ep = split_config.outputs[0].episode, split_config.outputs[1].episode
-    at_sec = int(split_config.at_seconds)
-    if episode == first_ep:
-        return at_sec
-    if episode == second_ep:
-        return max(0, total_sec - at_sec)
+    bounds = [0.0, *split_config.boundaries(), float(total_sec)]
+    for index, output in enumerate(split_config.outputs):
+        if output.episode == episode:
+            return max(0, int(bounds[index + 1] - bounds[index]))
     return None
 
 
