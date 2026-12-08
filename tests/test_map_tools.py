@@ -47,7 +47,11 @@ def test_lookup_tv_underscore_season_play_all(
     """Underscore season labels still look up episodes, not the play-all movie."""
     monkeypatch.setattr(
         "ripknife.tvmaze.fetch_season_episode_names",
-        lambda *_args, **_kwargs: [(1, "Pilot"), (2, "The Same Old Story")],
+        lambda *_args, **_kwargs: [
+            (1, "Pilot", 120),
+            (2, "The Same Old Story", 60),
+            (3, "The Ghost Network", 60),
+        ],
     )
     pending = tmp_path / "staging" / "pending"
     pending.mkdir(parents=True)
@@ -76,7 +80,96 @@ def test_lookup_tv_underscore_season_play_all(
     assert out.payload["ok"] is True
     assert out.payload["show_query"] == "Fringe"
     assert out.payload["season"] == 1
-    assert out.payload["episodes"][0] == {"number": 1, "name": "Pilot"}
+    assert out.payload["episodes"][0] == {
+        "number": 1,
+        "name": "Pilot",
+        "runtime_min": 120,
+    }
+    assert [(item["index"], item["title"]) for item in out.payload["assignment"]] == [
+        (2, "Pilot"),
+        (1, "The Same Old Story"),
+    ]
+    assert "extract_chapter" in out.payload["instruction"]
+    swapped = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": {
+                "kind": "tv_disc",
+                "meta": {
+                    "id": "fringe-season-1",
+                    "disc_name": "Fringe_Season_1",
+                    "show": "Fringe",
+                    "season": 1,
+                },
+                "output": {"season_dir": "Fringe/Season 1"},
+                "tracks": [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 1,
+                        "episode": "01",
+                        "title": "Pilot",
+                    },
+                    {
+                        "slot": 2,
+                        "makemkv_title": 2,
+                        "episode": "02",
+                        "title": "The Same Old Story",
+                    },
+                    {
+                        "slot": 3,
+                        "makemkv_title": 2,
+                        "episode": "03",
+                        "title": "The Ghost Network",
+                        "extract_chapter": {"chapter_index": 1, "chapter_end": 1},
+                    },
+                ],
+            },
+        },
+    )
+    assert swapped.final is None
+    assert swapped.payload["ok"] is False
+    assert "title 2 = episode 01 Pilot" in swapped.payload["error"]
+    assert "not Pilot" in swapped.payload["error"]
+    chaptered = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": {
+                "kind": "tv_disc",
+                "meta": {
+                    "id": "fringe-season-1",
+                    "disc_name": "Fringe_Season_1",
+                    "show": "Fringe",
+                    "season": 1,
+                },
+                "output": {"season_dir": "Fringe/Season 1"},
+                "tracks": [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 2,
+                        "episode": "01",
+                        "title": "Pilot",
+                    },
+                    {
+                        "slot": 2,
+                        "makemkv_title": 1,
+                        "episode": "02",
+                        "title": "The Same Old Story",
+                    },
+                    {
+                        "slot": 3,
+                        "makemkv_title": 0,
+                        "episode": "03",
+                        "title": "The Ghost Network",
+                        "extract_chapter": {"chapter_index": 1},
+                    },
+                ],
+            },
+        },
+    )
+    assert chaptered.payload["ok"] is False
+    assert "extract_chapter" in chaptered.payload["error"]
 
 
 def test_lookup_tv_keeps_season_disc_with_long_title(

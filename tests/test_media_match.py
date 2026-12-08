@@ -223,6 +223,48 @@ def test_classify_feature_plus_trailer_without_recorded_duration() -> None:
     assert media_match.classify_disc_shape(data) is media_match.DiscShape.MOVIE
 
 
+def test_episode_assignment_pairs_longest_slot_with_longest_title() -> None:
+    """Pilot's 120-minute slot is the 82-minute title, not the 50-minute one."""
+    scan = {
+        "disc_name": "Fringe_Season_1",
+        "titles": [
+            {"index": 0, "duration_sec": 13929},
+            {"index": 1, "duration_sec": 3027},
+            {"index": 2, "duration_sec": 4898},
+            {"index": 3, "duration_sec": 731},
+        ],
+        "identification": {"feature_duration_sec": 13929},
+    }
+    episodes = [
+        (1, "Pilot", 120),
+        (2, "The Same Old Story", 60),
+        (3, "The Ghost Network", 60),
+        (4, "The Arrival", 60),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["title"]) for item in assigned] == [
+        (2, "Pilot"),
+        (1, "The Same Old Story"),
+    ]
+
+
+def test_episode_assignment_keeps_order_when_runtimes_match() -> None:
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 5000},
+            {"index": 1, "duration_sec": 1400},
+            {"index": 2, "duration_sec": 1410},
+        ],
+        "identification": {"feature_duration_sec": 5000},
+    }
+    episodes = [(1, "One", 60), (2, "Two", 60), (3, "Three", 60)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (1, 1),
+        (2, 2),
+    ]
+
+
 def test_classify_underscore_season_play_all_is_tv() -> None:
     """``Fringe_Season_1`` is one regex word; the long title is a play-all."""
     data = {

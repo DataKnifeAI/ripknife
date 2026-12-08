@@ -49,8 +49,8 @@ def test_fetch_season_episode_names_uses_search_then_episodes() -> None:
         "DAN DA DAN", 1, opener=open_req
     )
     assert episodes == [
-        (7, "To a Kinder World"),
-        (8, "I've Got This Funny Feeling"),
+        (7, "To a Kinder World", None),
+        (8, "I've Got This Funny Feeling", None),
     ]
     assert any("search/shows" in url for url in calls)
     assert any("/shows/73023/episodes" in url for url in calls)

@@ -305,23 +305,47 @@ class MapToolSession:
         episodes = tvmaze.fetch_season_episode_names(query, season)
         ctx.tv_episodes = episodes
         ctx.season = season
-        return ToolOutcome(
-            {
-                "ok": True,
-                "show_query": query,
-                "season": season,
-                "episodes": [
-                    {"number": number, "name": name} for number, name in episodes
-                ],
-                "count": len(episodes),
-                "instruction": (
-                    "Use these episode names. Continue numbering across discs. "
-                    "If empty, submit_map action=stop — do not invent Episode N."
-                    if not episodes
-                    else "Wire unused episode titles onto this disc's tracks."
-                ),
-            }
-        )
+        listed = []
+        for episode in episodes:
+            number, name, runtime_min = tvmaze.episode_fields(episode)
+            row = {"number": number, "name": name}
+            if runtime_min is not None:
+                row["runtime_min"] = runtime_min
+            listed.append(row)
+        scan = media_match.load_scan_dict(self.scan_json)
+        assignment = media_match.episode_title_assignment(scan, episodes)
+        if not episodes:
+            instruction = (
+                "Use these episode names. Continue numbering across discs. "
+                "If empty, submit_map action=stop — do not invent Episode N."
+            )
+        elif assignment:
+            lines = [
+                (
+                    f"title {item['index']} = episode {item['episode']:02d} "
+                    f"{item['title']}"
+                )
+                for item in assignment
+            ]
+            instruction = (
+                "Map only these whole titles, one track each, in episode order. "
+                "Skip the play-all and every unmatched title. Do not use "
+                "extract_chapter or split; this scan has no chapter list.\n"
+                + "\n".join(lines)
+            )
+        else:
+            instruction = "Wire unused episode titles onto this disc's tracks."
+        payload = {
+            "ok": True,
+            "show_query": query,
+            "season": season,
+            "episodes": listed,
+            "count": len(listed),
+            "instruction": instruction,
+        }
+        if assignment:
+            payload["assignment"] = assignment
+        return ToolOutcome(payload)
 
     def _lookup_disc(self) -> ToolOutcome:
         ctx = self.classify()
@@ -543,6 +567,20 @@ class MapToolSession:
             return ToolOutcome(
                 {"ok": False, "error": "action=write requires a manifest object"}
             )
+        if ctx.shape is media_match.DiscShape.TV and ctx.tv_episodes:
+            try:
+                scan = media_match.load_scan_dict(self.scan_json)
+            except (OSError, TypeError, ValueError):
+                scan = {}
+            assign_err = _assignment_error(manifest, scan, ctx.tv_episodes)
+            if assign_err:
+                return ToolOutcome(
+                    {
+                        "ok": False,
+                        "error": assign_err,
+                        "instruction": "Fix the tracks and call submit_map again.",
+                    }
+                )
         kind_err = _kind_matches_shape(manifest, ctx)
         if kind_err:
             return ToolOutcome({"ok": False, "error": kind_err})
@@ -561,6 +599,56 @@ class MapToolSession:
             {"ok": True, "action": "write"},
             final=MapReply("write", manifest, None),
         )
+
+
+def _assignment_error(
+    manifest: dict[str, Any],
+    scan: dict[str, Any],
+    episodes: list[tuple],
+) -> str | None:
+    """Reject tracks that ignore a runtime assignment or invent chapter splits."""
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    if not assigned:
+        return None
+    tracks = manifest.get("tracks")
+    if not isinstance(tracks, list):
+        return None
+    wanted = {int(item["index"]): item for item in assigned}
+    lines = [
+        f"title {item['index']} = episode {int(item['episode']):02d} {item['title']}"
+        for item in assigned
+    ]
+    guide = "Required tracks: " + "; ".join(lines)
+    seen: dict[int, str] = {}
+    for track in tracks:
+        if not isinstance(track, dict):
+            continue
+        if track.get("extract_chapter") or track.get("split"):
+            return (
+                "do not extract_chapter or split; this scan has no chapter list. "
+                + guide
+            )
+        raw_idx = track.get("makemkv_title")
+        if not isinstance(raw_idx, int) or isinstance(raw_idx, bool):
+            continue
+        title = str(track.get("title") or "").strip()
+        if raw_idx in seen:
+            return f"title {raw_idx} is mapped more than once. " + guide
+        seen[raw_idx] = title
+        item = wanted.get(raw_idx)
+        if item is None:
+            return (
+                f"title {raw_idx} is not an episode on this disc. " + guide
+            )
+        if title.casefold() != str(item["title"]).casefold():
+            return (
+                f"title {raw_idx} is {item['title']}, not {title or '(blank)'}. "
+                + guide
+            )
+    missing = [idx for idx in wanted if idx not in seen]
+    if missing:
+        return "missing assigned episode titles. " + guide
+    return None
 
 
 def _kind_matches_shape(

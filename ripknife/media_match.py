@@ -299,6 +299,75 @@ def feature_is_episode_play_all(
     return abs(total - feature) <= slack
 
 
+def episode_title_assignment(
+    scan: dict[str, Any],
+    episodes: list[tuple],
+) -> list[dict[str, Any]]:
+    """Pair episode-length titles with catalog episodes.
+
+    TVMaze stores the broadcast slot. Fringe's pilot is 120 there and about
+    82 minutes on the disc, so a tight runtime match misses it. When slots
+    differ, the longest title is the longest episode. When every slot is the
+    same, keep disc order and episode order.
+    """
+    from ripknife.tvmaze import episode_fields
+
+    parsed = [episode_fields(episode) for episode in episodes]
+    parsed = [episode for episode in parsed if episode[2] is not None]
+    if not parsed:
+        return []
+    feature = feature_duration_sec(scan)
+    feat_idx = feature_title_index(scan, feature) if feature is not None else None
+    candidates: list[tuple[int, int]] = []
+    for row in title_rows(scan):
+        if not isinstance(row, dict) or "index" not in row:
+            continue
+        try:
+            idx = int(row["index"])
+            dur = int(row.get("duration_sec") or 0)
+        except (TypeError, ValueError):
+            continue
+        if dur < _MIN_EPISODE_SEC:
+            continue
+        if feat_idx is not None and idx == feat_idx:
+            continue
+        if feature is not None and abs(dur - feature) <= 60:
+            continue
+        candidates.append((idx, dur))
+    if not candidates:
+        return []
+    runtimes = {episode[2] for episode in parsed}
+    if len(runtimes) == 1:
+        ordered_eps = sorted(parsed, key=lambda episode: episode[0])
+        ordered_titles = sorted(candidates, key=lambda item: item[0])
+    else:
+        ordered_eps = sorted(parsed, key=lambda episode: (-int(episode[2] or 0), episode[0]))
+        ordered_titles = sorted(candidates, key=lambda item: (-item[1], item[0]))
+    # A 12-minute extra is not a 60-minute episode. The pilot slot can be
+    # 120 minutes for an 82-minute program, so the floor stays loose.
+    remaining = list(ordered_titles)
+    assigned: list[dict[str, Any]] = []
+    for episode in ordered_eps:
+        number, name, runtime_min = episode
+        floor = int(runtime_min or 0) * 20  # one third of the slot
+        choice = next((item for item in remaining if item[1] >= floor), None)
+        if choice is None:
+            continue
+        remaining.remove(choice)
+        idx, dur = choice
+        assigned.append(
+            {
+                "index": idx,
+                "duration_sec": dur,
+                "episode": number,
+                "title": name,
+                "runtime_min": runtime_min,
+            }
+        )
+    assigned.sort(key=lambda item: int(item["episode"]))
+    return assigned
+
+
 def feature_is_season_play_all(
     scan: dict[str, Any],
     feature: int | None,
