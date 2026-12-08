@@ -172,6 +172,127 @@ def test_lookup_tv_underscore_season_play_all(
     assert "extract_chapter" in chaptered.payload["error"]
 
 
+def test_lookup_tv_continues_after_prior_episodes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Disc 3 must not be remapped as Pilot after those titles are already used."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [
+            (1, "Pilot", 120),
+            (2, "The Same Old Story", 60),
+            (3, "The Ghost Network", 60),
+            (4, "The Arrival", 60),
+            (5, "Power Hungry", 60),
+            (6, "The Cure", 60),
+            (7, "In Which We Meet Mr. Jones", 60),
+            (8, "The Equation", 60),
+            (9, "The Dreamscape", 60),
+        ],
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "fringe-season-1-disc-3.scan.json"
+    meta = pending / "fringe-season-1-disc-3.meta.json"
+    payload = {
+        "disc_name": "Fringe Season 1 Disc 3",
+        "titles": [
+            {"index": 0, "duration_sec": 12006},
+            {"index": 1, "duration_sec": 2994},
+            {"index": 2, "duration_sec": 2985},
+            {"index": 3, "duration_sec": 6025},
+        ],
+        "identification": {
+            "bluray_title": "Fringe Season 1 Disc 3",
+            "feature_duration_sec": 12006,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    used = {
+        "pilot",
+        "the same old story",
+        "the ghost network",
+        "the arrival",
+        "power hungry",
+        "the cure",
+    }
+    session = map_tools.MapToolSession(
+        "fringe-season-1-disc-3",
+        scan,
+        meta,
+        used_episode_titles=lambda _disc_id: used,
+    )
+    out = session.run(map_tools.TOOL_TV, {})
+    assert out.payload["ok"] is True
+    assert out.payload["episodes"][0]["name"] == "In Which We Meet Mr. Jones"
+    assert [(item["index"], item["title"]) for item in out.payload["assignment"]] == [
+        (1, "In Which We Meet Mr. Jones"),
+        (2, "The Equation"),
+    ]
+    assert "prior discs" in out.payload["instruction"]
+    assert "title 3" not in out.payload["instruction"]
+    reused = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": {
+                "kind": "tv_disc",
+                "meta": {
+                    "id": "fringe-season-1-disc-3",
+                    "disc_name": "Fringe Season 1 Disc 3",
+                    "show": "Fringe",
+                    "season": 1,
+                },
+                "output": {"season_dir": "Fringe/Season 1"},
+                "tracks": [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 3,
+                        "episode": "01",
+                        "title": "Pilot",
+                    }
+                ],
+            },
+        },
+    )
+    assert reused.payload["ok"] is False
+    assert "In Which We Meet Mr. Jones" in reused.payload["error"]
+    accepted = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": {
+                "kind": "tv_disc",
+                "meta": {
+                    "id": "fringe-season-1-disc-3",
+                    "disc_name": "Fringe Season 1 Disc 3",
+                    "show": "Fringe",
+                    "season": 1,
+                },
+                "output": {"season_dir": "Fringe/Season 1"},
+                "tracks": [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 1,
+                        "episode": "07",
+                        "title": "In Which We Meet Mr. Jones",
+                    },
+                    {
+                        "slot": 2,
+                        "makemkv_title": 2,
+                        "episode": "08",
+                        "title": "The Equation",
+                    },
+                ],
+            },
+        },
+    )
+    assert accepted.payload["ok"] is True
+    assert accepted.final is not None
+    assert accepted.final.action == "write"
+
+
 def test_lookup_tv_keeps_season_disc_with_long_title(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

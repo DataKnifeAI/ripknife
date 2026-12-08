@@ -1083,6 +1083,7 @@ def run_map_agent(
         meta_json=meta_json,
         validate_manifest=_validate_for_tools,
         load_priors=lambda did: _prior_manifest_rows(did, limit=4),
+        used_episode_titles=_prior_series_episode_titles,
     )
     session.seed_context(match_ctx)
 

@@ -299,6 +299,20 @@ def feature_is_episode_play_all(
     return abs(total - feature) <= slack
 
 
+# Ten minutes past the broadcast slot. A second episode joined onto the
+# file runs much longer than that.
+_SLOT_CEILING_SLACK_SEC = 600
+
+
+def _duration_fits_slot(duration_sec: int, runtime_min: int) -> bool:
+    """True when a title can be one episode of this catalog slot."""
+    if runtime_min <= 0:
+        return False
+    floor = runtime_min * 20  # one third of the slot
+    ceiling = runtime_min * 60 + _SLOT_CEILING_SLACK_SEC
+    return floor <= duration_sec <= ceiling
+
+
 def episode_title_assignment(
     scan: dict[str, Any],
     episodes: list[tuple],
@@ -345,12 +359,19 @@ def episode_title_assignment(
         ordered_titles = sorted(candidates, key=lambda item: (-item[1], item[0]))
     # A 12-minute extra is not a 60-minute episode. The pilot slot can be
     # 120 minutes for an 82-minute program, so the floor stays loose.
+    # A title longer than the slot is a joined playlist, not that episode.
     remaining = list(ordered_titles)
     assigned: list[dict[str, Any]] = []
     for episode in ordered_eps:
         number, name, runtime_min = episode
-        floor = int(runtime_min or 0) * 20  # one third of the slot
-        choice = next((item for item in remaining if item[1] >= floor), None)
+        choice = next(
+            (
+                item
+                for item in remaining
+                if _duration_fits_slot(item[1], int(runtime_min or 0))
+            ),
+            None,
+        )
         if choice is None:
             continue
         remaining.remove(choice)

@@ -248,6 +248,30 @@ def test_episode_assignment_pairs_longest_slot_with_longest_title() -> None:
     ]
 
 
+def test_episode_assignment_skips_joined_playlist() -> None:
+    """A 100-minute file is two episodes, not the next 60-minute slot."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 12006},
+            {"index": 1, "duration_sec": 2994},
+            {"index": 2, "duration_sec": 2985},
+            {"index": 3, "duration_sec": 6025},
+        ],
+        "identification": {"feature_duration_sec": 12006},
+    }
+    episodes = [
+        (7, "In Which We Meet Mr. Jones", 60),
+        (8, "The Equation", 60),
+        (9, "The Dreamscape", 60),
+        (10, "Safe", 60),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"], item["title"]) for item in assigned] == [
+        (1, 7, "In Which We Meet Mr. Jones"),
+        (2, 8, "The Equation"),
+    ]
+
+
 def test_episode_assignment_keeps_order_when_runtimes_match() -> None:
     scan = {
         "titles": [

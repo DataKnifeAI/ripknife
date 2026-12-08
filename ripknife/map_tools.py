@@ -18,6 +18,7 @@ from ripknife.llm import MAP_ACTIONS, MapReply
 
 ManifestValidator = Callable[[dict[str, Any]], None]
 PriorManifestLoader = Callable[[str], list[tuple[str, str]]]
+UsedEpisodeTitles = Callable[[str], set[str]]
 
 MAP_TOOL_MAX_ROUNDS = 8
 
@@ -194,6 +195,7 @@ class MapToolSession:
     meta_json: Path
     validate_manifest: ManifestValidator | None = None
     load_priors: PriorManifestLoader | None = None
+    used_episode_titles: UsedEpisodeTitles | None = None
     env: Mapping[str, str] | None = None
     _ctx: media_match.MediaMatchContext | None = field(default=None, init=False, repr=False)
 
@@ -206,6 +208,25 @@ class MapToolSession:
 
     def seed_context(self, ctx: media_match.MediaMatchContext) -> None:
         self._ctx = ctx
+
+    def _unused_episodes(self, episodes: list[tuple]) -> list[tuple]:
+        """Drop catalog titles already ripped on an earlier disc of this season."""
+        if self.used_episode_titles is None:
+            return list(episodes)
+        used = {
+            title.strip().casefold()
+            for title in self.used_episode_titles(self.disc_id)
+            if isinstance(title, str) and title.strip()
+        }
+        if not used:
+            return list(episodes)
+        kept: list[tuple] = []
+        for episode in episodes:
+            _number, name, _runtime = tvmaze.episode_fields(episode)
+            if name.strip().casefold() in used:
+                continue
+            kept.append(episode)
+        return kept
 
     def run(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
         if name == TOOL_CLASSIFY:
@@ -303,21 +324,27 @@ class MapToolSession:
                 or 1
             )
         episodes = tvmaze.fetch_season_episode_names(query, season)
-        ctx.tv_episodes = episodes
+        unused = self._unused_episodes(episodes)
+        ctx.tv_episodes = unused
         ctx.season = season
         listed = []
-        for episode in episodes:
+        for episode in unused:
             number, name, runtime_min = tvmaze.episode_fields(episode)
             row = {"number": number, "name": name}
             if runtime_min is not None:
                 row["runtime_min"] = runtime_min
             listed.append(row)
         scan = media_match.load_scan_dict(self.scan_json)
-        assignment = media_match.episode_title_assignment(scan, episodes)
+        assignment = media_match.episode_title_assignment(scan, unused)
         if not episodes:
             instruction = (
                 "Use these episode names. Continue numbering across discs. "
                 "If empty, submit_map action=stop — do not invent Episode N."
+            )
+        elif not unused:
+            instruction = (
+                "Every catalog title is already on a prior disc of this season. "
+                "submit_map action=stop — do not reuse those titles."
             )
         elif assignment:
             lines = [
@@ -329,10 +356,16 @@ class MapToolSession:
             ]
             instruction = (
                 "Map only these whole titles, one track each, in episode order. "
-                "Skip the play-all and every unmatched title. Do not use "
-                "extract_chapter or split; this scan has no chapter list.\n"
+                "Skip the play-all and every unmatched title. A title longer "
+                "than one episode slot is a joined playlist; leave it unmatched. "
+                "Do not use extract_chapter or split; this scan has no chapter list.\n"
                 + "\n".join(lines)
             )
+            if len(unused) < len(episodes):
+                instruction += (
+                    "\nEarlier episode titles from this season are already on "
+                    "prior discs; do not map them again."
+                )
         else:
             instruction = "Wire unused episode titles onto this disc's tracks."
         payload = {
