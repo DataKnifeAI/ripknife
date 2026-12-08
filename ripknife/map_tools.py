@@ -242,6 +242,9 @@ class MapToolSession:
                 for key in ("status", "hits", "match", "cached"):
                     if key in found.payload:
                         payload[key] = found.payload[key]
+                payload["movie_hint"] = (
+                    ctx.movie_hint.to_dict() if ctx.movie_hint else None
+                )
                 payload["instruction"] = (
                     found.payload.get("instruction")
                     or found.payload.get("error")
@@ -408,14 +411,14 @@ class MapToolSession:
             query, feature_duration_sec=ctx.feature_duration_sec
         )
         if hint is None:
-            # Fall back to fingerprint/bdmt already on context
-            if ctx.movie_hint is None:
-                rebuilt = media_match.build_media_match_context(
-                    self.scan_json, self.meta_json
-                )
-                hint = rebuilt.movie_hint
-            else:
-                hint = ctx.movie_hint
+            # A generic volume id is not a title. Signature lookup still runs,
+            # and a rebuilt context must not put that label back.
+            if not _usable_movie_hint(ctx.movie_hint):
+                ctx.movie_hint = None
+                found = self._lookup_disc()
+                if not _usable_movie_hint(ctx.movie_hint):
+                    return found
+            hint = ctx.movie_hint
         ctx.movie_hint = hint
         if hint is None:
             return ToolOutcome(

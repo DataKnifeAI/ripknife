@@ -669,6 +669,37 @@ def test_generic_bluray_title_still_looks_up_disc(tmp_path: Path, monkeypatch) -
     classified = session.run(map_tools.TOOL_CLASSIFY, {})
     assert called["count"] == 1
     assert classified.payload["match"]["title"] == "The Polar Express"
+    assert classified.payload["movie_hint"]["title"] == "The Polar Express"
+    movie = session.run(map_tools.TOOL_MOVIE, {"title_query": "LOGICAL_VOLUME_ID"})
+    assert movie.payload["match"]["title"] == "The Polar Express"
+    assert called["count"] == 1
+
+
+def test_lookup_movie_does_not_write_a_generic_volume_id(
+    tmp_path: Path, monkeypatch
+) -> None:
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan_data = _logical_scan()
+    scan_data["identification"]["bluray_title"] = "LOGICAL_VOLUME_ID"
+    scan = pending / "logical-volume-id.scan.json"
+    scan.write_text(json.dumps(scan_data), encoding="utf-8")
+    called = {"count": 0}
+
+    def fake(*_args: object, **_kwargs: object) -> disc_lookup.DiscLookupResult:
+        called["count"] += 1
+        return disc_lookup.DiscLookupResult(status="none", hits=(), source="web")
+
+    monkeypatch.setattr(disc_lookup, "lookup_disc", fake)
+    session = map_tools.MapToolSession(
+        "logical-volume-id",
+        scan,
+        pending / "missing.meta.json",
+    )
+    out = session.run(map_tools.TOOL_MOVIE, {"title_query": "LOGICAL_VOLUME_ID"})
+    assert called["count"] == 1
+    assert out.payload["ok"] is False
+    assert "LOGICAL_VOLUME_ID" not in json.dumps(out.payload)
 
 
 def test_personal_dir_named_configs_is_used(tmp_path: Path, monkeypatch) -> None:

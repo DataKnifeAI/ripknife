@@ -524,7 +524,7 @@ def build_media_match_context(
         hint = fetch_movie_hint(query, feature_duration_sec=feature)
         if hint is None:
             hint = _hint_from_recorded_title(
-                fingerprint, bluray, allow_generic_bluray=True
+                fingerprint, bluray, allow_generic_bluray=False
             )
         ctx.movie_hint = hint
         if hint:
