@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ripknife import disc_lookup, media_match, tvmaze
+from ripknife import disc_lookup, identify, media_match, tvmaze
 from ripknife.llm import MAP_ACTIONS, MapReply
 
 ManifestValidator = Callable[[dict[str, Any]], None]
@@ -175,6 +175,15 @@ class ToolOutcome:
     final: MapReply | None = None
 
 
+def _usable_movie_hint(hint: media_match.MovieMatchHint | None) -> bool:
+    """True when the hint names a film rather than a generic volume label."""
+    if hint is None:
+        return False
+    if hint.source == "fingerprint":
+        return True
+    return not identify.is_generic_disc_name(hint.title)
+
+
 @dataclass
 class MapToolSession:
     """Bound tool runner for one disc map."""
@@ -227,7 +236,8 @@ class MapToolSession:
                 "get_prior_series_manifests if multi-disc, then submit_map."
             )
         elif ctx.shape is media_match.DiscShape.MOVIE:
-            if ctx.movie_hint is None:
+            if not _usable_movie_hint(ctx.movie_hint):
+                ctx.movie_hint = None
                 found = self._lookup_disc()
                 for key in ("status", "hits", "match", "cached"):
                     if key in found.payload:

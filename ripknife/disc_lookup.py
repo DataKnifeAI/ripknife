@@ -10,6 +10,7 @@ is cached and, when size or a content id is known, written to
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import logging
@@ -40,7 +41,10 @@ FINGERPRINT_HEADER = (
     "# Pressed-disc fingerprints. Duration alone never matches.\n"
 )
 _YEAR_RE = re.compile(r"(19|20)\d{2}")
-_EDITION_RE = re.compile(r"\b(?:3d|4k|uhd|ultra hd)\b", re.IGNORECASE)
+_EDITION_RE = re.compile(
+    r"\b(?:3d|4k|uhd|ultra hd|blu-?ray)\b",
+    re.IGNORECASE,
+)
 _CLOCK_TOKEN_RE = re.compile(r"(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?(?!\d)")
 _FINGERPRINT_LOCK = threading.Lock()
 
@@ -208,11 +212,8 @@ def judge_candidates(
             continue
         seen.add(key)
         hits.append(hit)
-    # A page that also lists the extras beats a runtime-only page. A
-    # 100-minute listing is within 15s of many films; the extras are not.
-    # Edition URLs stay separate until page confirmation.
-    if any(_corroborated(hit) for hit in hits):
-        hits = [hit for hit in hits if _corroborated(hit)]
+    # Keep every runtime match. An extras claim is unverified until the
+    # page is fetched, and that page may be the one that lists the clocks.
     return _result_for_hits(hits, source="web")
 
 
@@ -323,10 +324,6 @@ def _collapsed_result(result: DiscLookupResult) -> DiscLookupResult:
     )
 
 
-def _corroborated(hit: DiscHit) -> bool:
-    return "extras" in hit.matched or "content_id" in hit.matched
-
-
 def _clock(seconds: int) -> str:
     minutes, sec = divmod(int(seconds), 60)
     hours, minutes = divmod(minutes, 60)
@@ -427,7 +424,8 @@ def _confirmed_on_page(
     A runtime within 15 seconds of a 100-minute feature matches many films.
     The extra clock times are what make one page unique.
     """
-    need = _extra_need(len(signature.extra_durations_sec))
+    distinct = _distinct_durations(signature.extra_durations_sec)
+    need = _extra_need(len(distinct))
     content_id = _compact_content_id(signature.content_id)
     kept: list[DiscHit] = []
     readable = 0
@@ -437,11 +435,7 @@ def _confirmed_on_page(
             logger.info("disc lookup dropped %s: page unreadable", hit.title)
             continue
         readable += 1
-        found = sum(
-            1
-            for seconds in signature.extra_durations_sec
-            if _page_lists_duration(text, seconds)
-        )
+        found = _matched_extra_count(text, distinct)
         compact = re.sub(r"[^0-9A-Fa-f]", "", text).upper()
         cid_seen = bool(content_id) and content_id in compact
         if found < need and not cid_seen:
@@ -471,8 +465,43 @@ def _confirmed_on_page(
 
 
 def _extra_need(count: int) -> int:
-    """How many extra clock times a page must list. One extra needs that one."""
+    """How many distinct extra lengths a page must list. One needs that one."""
     return 1 if count == 1 else 2
+
+
+def _distinct_durations(durations: tuple[int, ...]) -> tuple[int, ...]:
+    seen: list[int] = []
+    for item in durations:
+        if item not in seen:
+            seen.append(item)
+    return tuple(seen)
+
+
+def _clock_seconds(match: re.Match[str]) -> int:
+    tail = match.group(3)
+    if tail is None:
+        return int(match.group(1)) * 60 + int(match.group(2))
+    return int(match.group(1)) * 3600 + int(match.group(2)) * 60 + int(tail)
+
+
+def _matched_extra_count(text: str, durations: tuple[int, ...]) -> int:
+    """How many distinct required lengths appear as whole clock tokens.
+
+    One ``5:28`` on the page satisfies a single 328-second extra. It does not
+    also satisfy a second 328-second extra, or the digits inside ``15:28``.
+    """
+    available: dict[int, int] = {}
+    for match in _CLOCK_TOKEN_RE.finditer(text):
+        seconds = _clock_seconds(match)
+        available[seconds] = available.get(seconds, 0) + 1
+    found = 0
+    for seconds in durations:
+        count = available.get(seconds, 0)
+        if count <= 0:
+            continue
+        available[seconds] = count - 1
+        found += 1
+    return found
 
 
 def _page_lists_duration(text: str, seconds: int) -> bool:
@@ -504,37 +533,127 @@ class _PublicRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _public_http_url(url: str) -> bool:
-    """True for http(s) whose host resolves only to public addresses.
+def _public_targets(url: str) -> tuple[str, int, tuple[str, ...]] | None:
+    """Hostname, port, and public addresses for ``url``.
 
-    Loopback, private, link-local, and other non-global addresses are refused
-    so a listing cannot point the watcher at a local service.
+    ``None`` when the URL is malformed or any resolved address is loopback,
+    private, link-local, or otherwise not global. A bad port does not raise.
     """
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return False
-    host = parsed.hostname
     try:
-        addresses = [ipaddress.ip_address(host)]
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        port = parsed.port
     except ValueError:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        return None
+    host = parsed.hostname
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if not literal.is_global:
+            return None
+        return host, port, (host,)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError, OSError, ValueError):
+        return None
+    addresses: list[str] = []
+    for info in infos:
         try:
-            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except socket.gaierror:
-            return False
-        addresses = []
-        for info in infos:
-            try:
-                addresses.append(ipaddress.ip_address(info[4][0]))
-            except ValueError:
-                return False
-    return bool(addresses) and all(ip.is_global for ip in addresses)
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return None
+        if not ip.is_global:
+            return None
+        if info[4][0] not in addresses:
+            addresses.append(info[4][0])
+    if not addresses:
+        return None
+    return host, port, tuple(addresses)
+
+
+def _public_http_url(url: str) -> bool:
+    """True when ``url`` is http(s) and every resolved address is public."""
+    return _public_targets(url) is not None
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """HTTP connection that dials ``pin`` while keeping the original Host."""
+
+    def __init__(self, host: str, port: int | None = None, *, pin: str, **kwargs: Any):
+        super().__init__(host, port, **kwargs)
+        self._pin = pin
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self._pin, self.port), self.timeout, self.source_address)
+        try:
+            _require_public_peer(sock)
+        except BaseException:
+            sock.close()
+            raise
+        self.sock = sock
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection that dials ``pin`` and uses the hostname for TLS."""
+
+    def __init__(self, host: str, port: int | None = None, *, pin: str, **kwargs: Any):
+        super().__init__(host, port, **kwargs)
+        self._pin = pin
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self._pin, self.port), self.timeout, self.source_address)
+        try:
+            _require_public_peer(sock)
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            sock.close()
+            raise
+
+
+def _require_public_peer(sock: socket.socket) -> None:
+    peer = ipaddress.ip_address(sock.getpeername()[0])
+    if not peer.is_global:
+        raise OSError("connected peer is not public")
+
+
+class _SafeHTTPHandler(urllib.request.HTTPHandler):
+    """Open HTTP after pinning a public address from this request."""
+
+    def http_open(self, req: urllib.request.Request):
+        targets = _public_targets(req.full_url)
+        if targets is None:
+            raise urllib.error.URLError("refusing non-public url")
+        _host, _port, addresses = targets
+        pin = addresses[0]
+
+        def factory(host: str, timeout: float = socket._GLOBAL_DEFAULT_TIMEOUT, **kwargs: Any):
+            return _PinnedHTTPConnection(host, timeout=timeout, pin=pin, **kwargs)
+
+        return self.do_open(factory, req)
+
+
+class _SafeHTTPSHandler(urllib.request.HTTPSHandler):
+    """Open HTTPS after pinning a public address from this request."""
+
+    def https_open(self, req: urllib.request.Request):
+        targets = _public_targets(req.full_url)
+        if targets is None:
+            raise urllib.error.URLError("refusing non-public url")
+        _host, _port, addresses = targets
+        pin = addresses[0]
+
+        def factory(host: str, timeout: float = socket._GLOBAL_DEFAULT_TIMEOUT, **kwargs: Any):
+            return _PinnedHTTPSConnection(host, timeout=timeout, pin=pin, **kwargs)
+
+        return self.do_open(factory, req, context=self._context)
 
 
 def _fetch_page(url: str) -> str:
-    if not _public_http_url(url):
-        logger.info("disc lookup refused non-public url")
-        return ""
     req = urllib.request.Request(
         url,
         headers={
@@ -543,7 +662,11 @@ def _fetch_page(url: str) -> str:
         },
         method="GET",
     )
-    opener = urllib.request.build_opener(_PublicRedirect)
+    opener = urllib.request.build_opener(
+        _SafeHTTPHandler,
+        _SafeHTTPSHandler,
+        _PublicRedirect,
+    )
     try:
         with opener.open(req, timeout=20) as resp:
             raw = resp.read(1_000_000)
@@ -553,7 +676,8 @@ def _fetch_page(url: str) -> str:
 
 
 def _search_prompt(signature: DiscSignature) -> str:
-    quoted = " ".join(f'"{_clock(item)}"' for item in signature.extra_durations_sec)
+    distinct = _distinct_durations(signature.extra_durations_sec)
+    quoted = " ".join(f'"{_clock(item)}"' for item in distinct)
     feature_clock = _clock(signature.feature_duration_sec)
     # The example year used to be 1991, and the web plugin searched that year
     # instead of the extra lengths. Keep the example free of a real year.
@@ -564,7 +688,7 @@ def _search_prompt(signature: DiscSignature) -> str:
         '"duration_sec":0,"animated":false}]}\n'
         f"Feature length is {feature_clock} ({signature.feature_duration_sec} "
         "seconds). Include a candidate only when the page lists at least "
-        f"{_extra_need(len(signature.extra_durations_sec))} "
+        f"{_extra_need(len(distinct))} "
         "of those extra clock times and its runtime is within "
         f"{DURATION_MATCH_SEC} seconds of {signature.feature_duration_sec}. "
         "duration_sec is that page runtime in seconds. animated is true for a "

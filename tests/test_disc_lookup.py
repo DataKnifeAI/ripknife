@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import urllib.error
 from dataclasses import replace
 from pathlib import Path
@@ -109,7 +110,7 @@ def test_judge_unique_ambiguous_and_none() -> None:
     assert dropped.status == "none"
 
 
-def test_extras_beat_a_runtime_only_page() -> None:
+def test_extras_beat_a_runtime_only_page(monkeypatch) -> None:
     signature = _signature()
     judged = disc_lookup.judge_candidates(
         signature,
@@ -124,16 +125,25 @@ def test_extras_beat_a_runtime_only_page() -> None:
             {
                 "title": "The Polar Express",
                 "year": 2004,
-                "url": "https://www.blu-ray.com/movies/The-Polar-Express-Blu-ray/390/",
+                "url": "https://example.test/polar",
                 "duration_sec": 6000,
-                "extras_overlap": 4,
+                "extras_overlap": 1,
                 "animated": True,
             },
         ],
     )
-    assert judged.status == "unique"
-    assert judged.hits[0].title == "The Polar Express"
-    assert judged.hits[0].animated is True
+    assert [hit.title for hit in judged.hits] == ["Other Film", "The Polar Express"]
+
+    def fetch(url: str) -> str:
+        if url.endswith("/polar"):
+            return "Extras 13:32 and 8:48"
+        return "100 minutes"
+
+    monkeypatch.setattr(disc_lookup, "_fetch_page", fetch)
+    confirmed = disc_lookup._confirmed_on_page(signature, judged)
+    assert confirmed.status == "unique"
+    assert confirmed.hits[0].title == "The Polar Express"
+    assert confirmed.hits[0].animated is True
 
 
 def test_page_must_list_extra_clocks(monkeypatch) -> None:
@@ -291,6 +301,10 @@ def test_clock_token_is_not_a_prefix() -> None:
     assert disc_lookup._page_lists_duration("15:28 and 17:04", 5 * 60 + 28) is False
     assert disc_lookup._page_lists_duration("5:28 and 7:04", 5 * 60 + 28) is True
     assert disc_lookup._page_lists_duration("05:28", 5 * 60 + 28) is True
+    repeated = (328, 328, 424, 424)
+    assert disc_lookup._matched_extra_count("only 5:28", repeated) == 1
+    assert disc_lookup._extra_need(len(disc_lookup._distinct_durations(repeated))) == 2
+    assert disc_lookup._matched_extra_count("5:28 and 7:04", repeated) == 2
 
 
 def test_page_text_does_not_set_animation(monkeypatch) -> None:
@@ -319,6 +333,7 @@ def test_private_urls_are_refused() -> None:
     assert disc_lookup._public_http_url("http://169.254.169.254/") is False
     assert disc_lookup._public_http_url("http://10.1.2.3/page") is False
     assert disc_lookup._public_http_url("file:///etc/passwd") is False
+    assert disc_lookup._public_http_url("https://example.test:bad/page") is False
     try:
         disc_lookup._PublicRedirect().redirect_request(
             None, None, 302, "Found", {}, "http://127.0.0.1/x"
@@ -578,6 +593,82 @@ def test_fingerprint_hit_keeps_animated(monkeypatch) -> None:
     found = disc_lookup._from_fingerprint(_signature())
     assert found is not None
     assert found.hits[0].animated is True
+
+
+def test_bluray_edition_collapses_with_4k() -> None:
+    hits = [
+        disc_lookup.DiscHit(
+            title="Example Film Blu-ray",
+            year=2004,
+            url="https://example.test/bd",
+            duration_sec=6000,
+            matched=("duration", "extras"),
+        ),
+        disc_lookup.DiscHit(
+            title="Example Film 4K",
+            year=2004,
+            url="https://example.test/4k",
+            duration_sec=6000,
+            matched=("duration", "extras"),
+        ),
+    ]
+    collapsed = disc_lookup._collapse_editions(hits)
+    assert len(collapsed) == 1
+    assert collapsed[0].title == "Example Film 4K"
+
+
+def test_fetch_dials_the_checked_address(monkeypatch) -> None:
+    dialed: list[tuple[str, int]] = []
+
+    def fake_connect(address, timeout=None, source_address=None):
+        dialed.append(address)
+        raise OSError("stop before the request")
+
+    monkeypatch.setattr(socket, "create_connection", fake_connect)
+    monkeypatch.setattr(
+        disc_lookup,
+        "_public_targets",
+        lambda _url: ("example.test", 443, ("203.0.113.10",)),
+    )
+    assert disc_lookup._fetch_page("https://example.test/film") == ""
+    assert dialed == [("203.0.113.10", 443)]
+
+
+def test_generic_bluray_title_still_looks_up_disc(tmp_path: Path, monkeypatch) -> None:
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan_data = _logical_scan()
+    scan_data["identification"]["bluray_title"] = "LOGICAL_VOLUME_ID"
+    scan = pending / "logical-volume-id.scan.json"
+    scan.write_text(json.dumps(scan_data), encoding="utf-8")
+    called = {"count": 0}
+
+    def fake(*_args: object, **_kwargs: object) -> disc_lookup.DiscLookupResult:
+        called["count"] += 1
+        return disc_lookup.DiscLookupResult(
+            status="unique",
+            hits=(
+                disc_lookup.DiscHit(
+                    title="The Polar Express",
+                    year=2004,
+                    url="https://example.test/polar",
+                    duration_sec=5996,
+                    matched=("duration", "extras"),
+                    animated=True,
+                ),
+            ),
+            source="web",
+        )
+
+    monkeypatch.setattr(disc_lookup, "lookup_disc", fake)
+    session = map_tools.MapToolSession(
+        "logical-volume-id",
+        scan,
+        pending / "missing.meta.json",
+    )
+    classified = session.run(map_tools.TOOL_CLASSIFY, {})
+    assert called["count"] == 1
+    assert classified.payload["match"]["title"] == "The Polar Express"
 
 
 def test_personal_dir_named_configs_is_used(tmp_path: Path, monkeypatch) -> None:
