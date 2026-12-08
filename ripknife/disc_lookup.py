@@ -36,6 +36,7 @@ FINGERPRINT_HEADER = (
     "# Pressed-disc fingerprints. Duration alone never matches.\n"
 )
 _YEAR_RE = re.compile(r"(19|20)\d{2}")
+_EDITION_RE = re.compile(r"\b(?:3d|4k|uhd|ultra hd)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -201,6 +202,7 @@ def judge_candidates(
     # 100-minute listing is within 15s of many films; the extras are not.
     if any(_corroborated(hit) for hit in hits):
         hits = [hit for hit in hits if _corroborated(hit)]
+    hits = _collapse_editions(hits)
     if len(hits) == 1:
         status = "unique"
     elif len(hits) > 1:
@@ -265,6 +267,23 @@ def _hit_from_row(signature: DiscSignature, row: dict[str, Any]) -> DiscHit | No
         matched=tuple(matched),
         animated=row.get("animated") is True,
     )
+
+
+def _base_title(title: str) -> str:
+    cleaned = _EDITION_RE.sub(" ", title)
+    cleaned = cleaned.replace("(", " ").replace(")", " ")
+    return re.sub(r"\s+", " ", cleaned).strip(" -:").casefold()
+
+
+def _collapse_editions(hits: list[DiscHit]) -> list[DiscHit]:
+    """One film released as Blu-ray, 3D, and 4K is one title."""
+    groups: dict[str, list[DiscHit]] = {}
+    for hit in hits:
+        groups.setdefault(_base_title(hit.title), []).append(hit)
+    return [
+        min(group, key=lambda hit: (len(hit.title), hit.title))
+        for group in groups.values()
+    ]
 
 
 def _corroborated(hit: DiscHit) -> bool:
@@ -398,6 +417,7 @@ def _confirmed_on_page(
             matched.append("extras")
         animated = hit.animated or "animat" in text.lower()
         kept.append(replace(hit, matched=tuple(matched), animated=animated))
+    kept = _collapse_editions(kept)
     if len(kept) == 1:
         status = "unique"
     elif len(kept) > 1:

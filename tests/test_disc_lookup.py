@@ -159,6 +159,41 @@ def test_page_must_list_extra_clocks(monkeypatch) -> None:
     assert "extras" in confirmed.hits[0].matched
 
 
+def test_same_film_across_editions_is_unique() -> None:
+    signature = _signature()
+    judged = disc_lookup.judge_candidates(
+        signature,
+        [
+            {
+                "title": "The Polar Express",
+                "year": 2004,
+                "url": "https://example.test/bd",
+                "duration_sec": 6000,
+                "extras_overlap": 4,
+                "animated": True,
+            },
+            {
+                "title": "The Polar Express 3D",
+                "year": 2004,
+                "url": "https://example.test/3d",
+                "duration_sec": 6000,
+                "extras_overlap": 4,
+                "animated": True,
+            },
+            {
+                "title": "The Polar Express 4K",
+                "year": 2004,
+                "url": "https://example.test/4k",
+                "duration_sec": 6000,
+                "extras_overlap": 4,
+                "animated": True,
+            },
+        ],
+    )
+    assert judged.status == "unique"
+    assert judged.hits[0].title == "The Polar Express"
+
+
 def test_search_prompt_leads_with_extra_clocks() -> None:
     prompt = disc_lookup._search_prompt(_signature())
     assert "13:32" in prompt
