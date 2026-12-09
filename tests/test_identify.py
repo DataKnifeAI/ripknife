@@ -28,6 +28,8 @@ def test_is_generic_disc_name() -> None:
         "blu-ray",
         "LOGICAL_VOLUME_ID",
         "Logical Volume ID",
+        "01",
+        "12345678",
         "BDROM",
         "BD-ROM",
         "BD_ROM",
@@ -48,6 +50,8 @@ def test_is_generic_disc_name() -> None:
         "DEEPRUN",
         "Example Movie",
         "Night Market Chapter 2",
+        "1917",
+        "300",
     ):
         assert not identify.is_generic_disc_name(title), title
 

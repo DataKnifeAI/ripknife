@@ -16,7 +16,7 @@ Preferred always-on start is `make install-service`. `make dev` runs the watcher
 
 A disc of episodes becomes one file per episode: `Show - NxMM - Title.mkv` (episode zero-padded). An absolute episode number is fine for a long-running series. A box-set number is not the library season. Set `meta.season` to the library season and check which episode numbers are already present.
 
-MakeMKV title index is not episode order. Skip play-all. Pair titles by playlist name, duration, chapter cards, and a known order, then set `makemkv_title` to that scan index.
+MakeMKV title index is not episode order. Pair titles by playlist name, duration, chapter cards, audio mix, and a known order, then set `makemkv_title` to that scan index. Skip a play-all when the episode titles already carry the feature mix. Split the play-all when it is the title that carries that mix.
 
 One episode failing does not abort the disc. Remaining slots continue. The job lands in `staging/failed/` as partial.
 
@@ -59,7 +59,7 @@ Strip colons from titles and filenames.
 3. When two well-known films share the runtime and there is no fingerprint, bdmt title, or explicit user id: the JSON action is `ambiguous` and Python does not write YAML.
 4. When `identification.fingerprint_title` is set, use it. Else when `identification.bluray_title` is set, use it. A single runtime candidate is a hint.
 5. Blu-ray playlist obfuscation (`title_count` > 50, or `duplicate_count` >= 5): movies use `title_selection.mode: auto_feature` (or fixed at `recommended_title`) and skip decoy indexes.
-6. DVD and TV: skip play-all. Do not number episodes from sequential title indexes. Pair by playlist name, duration, chapter cards, and a known order, then set `makemkv_title` to that scan index.
+6. DVD and TV: do not number episodes from sequential title indexes. Pair by playlist name, duration, chapter cards, audio mix, and a known order, then set `makemkv_title` to that scan index. Skip a play-all when the episode titles already carry the feature mix. Split the play-all when it is the only copy of that mix.
 7. Cross-reference `registry.yaml` and earlier manifests for the same show. Match episode numbering and whether indexes are TINFO (0-based) or MSG (often 1-based).
 8. Set `meta.id` to the identified slug, `meta.disc_name` to the exact scan name, and `meta.minlength` from the scan (default 300).
 9. Put the title choice in the manifest fields. The model returns JSON, which has no comments.
@@ -67,7 +67,7 @@ Strip colons from titles and filenames.
 
 Library routing for that manifest is in [library.md](library.md).
 
-`stream_defaults`: Japanese anime uses `audio_default: jpn` and `subtitle_default: eng`. English-language cartoons and live-action use `audio_default: eng` and omit `subtitle_default`. `keep_all_tracks: true` keeps every audio and subtitle track. Do not omit `stream_defaults` on movies.
+`stream_defaults`: Japanese anime uses `audio_default: jpn` and `subtitle_default: eng`. English-language cartoons and live-action use `audio_default: eng` and omit `subtitle_default`. A foreign-language film uses the original language for `audio_default` and `subtitle_default: eng` when English subtitles should be on. `audio_default` is the feature mix in that language: more channels, then lossless, then higher bitrate. Commentary and documentary audio stay in the file when `keep_all_tracks: true` and are not the default. Map the title that carries that mix. A combined title is split when the separate titles are only a weaker copy. Separate titles win when they already have the mix. Do not omit `stream_defaults` on movies.
 
 Theatrical shorts (about 6–8 minutes) need `meta.min_episode_sec: 360`. The default 480 rejects them. Use a unique show name plus `plex.local: true` so the library does not bind a catalog series with a different order. Season N is the collection volume. Episode numbers continue across discs of that volume. Quote titles that contain a comma.
 

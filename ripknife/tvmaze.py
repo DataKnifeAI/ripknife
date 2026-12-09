@@ -36,7 +36,7 @@ _DISC_TAIL_RE = re.compile(
 
 def show_query_from_disc_name(disc_name: str) -> str:
     """Strip season/disc tails: ``DAN DA DAN: Season One - Disc Two`` → ``DAN DA DAN``."""
-    text = (disc_name or "").strip()
+    text = (disc_name or "").strip().replace("_", " ")
     if not text:
         return ""
     text = _DISC_NOISE_RE.sub("", text)
@@ -75,15 +75,31 @@ def fetch_season_episode_names(
             continue
         if not isinstance(name, str) or not name.strip():
             continue
-        out.append((number, name.strip()))
+        runtime = row.get("runtime")
+        runtime_min = (
+            runtime
+            if isinstance(runtime, int) and not isinstance(runtime, bool) and runtime > 0
+            else None
+        )
+        out.append((number, name.strip(), runtime_min))
     out.sort(key=lambda item: item[0])
     return out
+
+
+def episode_fields(episode: tuple) -> tuple[int, str, int | None]:
+    """``(number, name, runtime_min)``. Runtime is omitted by older callers."""
+    number = int(episode[0])
+    name = str(episode[1])
+    runtime = episode[2] if len(episode) > 2 else None
+    if not isinstance(runtime, int) or isinstance(runtime, bool) or runtime <= 0:
+        runtime = None
+    return number, name, runtime
 
 
 def format_episode_guide_block(
     show_query: str,
     season: int,
-    episodes: list[tuple[int, str]],
+    episodes: list[tuple],
 ) -> str:
     if not episodes:
         return ""
@@ -93,8 +109,12 @@ def format_episode_guide_block(
         f"Show query: {show_query}\n",
         f"Season {season}:\n",
     ]
-    for number, name in episodes:
-        lines.append(f"  {number:02d}. {name}\n")
+    for episode in episodes:
+        number, name, runtime_min = episode_fields(episode)
+        if runtime_min is None:
+            lines.append(f"  {number:02d}. {name}\n")
+        else:
+            lines.append(f"  {number:02d}. {name} ({runtime_min} min)\n")
     return "".join(lines)
 
 

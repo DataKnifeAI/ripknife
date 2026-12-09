@@ -40,15 +40,28 @@ class SplitOutput(BaseModel):
 
 
 class SplitConfig(BaseModel):
-    at_seconds: float
+    at_seconds: float | None = None
+    cuts: list[float] | None = None
     outputs: list[SplitOutput]
 
-    @field_validator("outputs")
-    @classmethod
-    def require_two_outputs(cls, value: list[SplitOutput]) -> list[SplitOutput]:
-        if len(value) != 2:
-            raise ValueError("split.outputs must contain exactly 2 episodes")
-        return value
+    def boundaries(self) -> list[float]:
+        """Cut points, one before each episode after the first."""
+        if self.cuts:
+            return list(self.cuts)
+        if self.at_seconds is not None:
+            return [self.at_seconds]
+        return []
+
+    @model_validator(mode="after")
+    def cuts_match_outputs(self) -> SplitConfig:
+        if len(self.outputs) < 2:
+            raise ValueError("split.outputs must contain at least 2 episodes")
+        bounds = self.boundaries()
+        if len(bounds) != len(self.outputs) - 1:
+            raise ValueError("split needs one cut before each episode after the first")
+        if any(bound <= 0 for bound in bounds) or bounds != sorted(bounds):
+            raise ValueError("split cuts must increase")
+        return self
 
 
 class ExtractChapterConfig(BaseModel):

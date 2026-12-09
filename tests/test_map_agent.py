@@ -699,6 +699,55 @@ def test_validated_manifest_rejects_tv_skipping_movie_feature() -> None:
         map_agent._validated_manifest(raw, "The Bad Guys", scan)
 
 
+def test_validated_manifest_allows_skipping_season_play_all_without_cluster() -> None:
+    """A season play-all with only some episode titles listed may be skipped."""
+    scan = {
+        "disc_name": "Fringe_Season_1",
+        "titles": [
+            {"index": 0, "duration_sec": 13929, "duration": "3:52:09"},
+            {"index": 1, "duration_sec": 3027, "duration": "0:50:27"},
+            {"index": 2, "duration_sec": 4898, "duration": "1:21:38"},
+            {"index": 3, "duration_sec": 731, "duration": "0:12:11"},
+        ],
+        "identification": {
+            "bluray_title": "Fringe_Season_1",
+            "feature_duration_sec": 13929,
+        },
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "fringe-season-1",
+            "disc_name": "Fringe_Season_1",
+            "show": "Fringe",
+            "season": 1,
+        },
+        "output": {"season_dir": "Fringe/Season 1"},
+        "nas": {"share": "/mnt/tn-sas/Shows/Fringe"},
+        "tracks": [
+            {
+                "slot": 1,
+                "makemkv_title": 2,
+                "episode": "01",
+                "title": "Pilot",
+            },
+            {
+                "slot": 2,
+                "makemkv_title": 1,
+                "episode": "02",
+                "title": "The Same Old Story",
+            },
+        ],
+        "skips": [
+            {"makemkv_title": 0, "reason": "play-all"},
+            {"makemkv_title": 3, "reason": "extra"},
+        ],
+    }
+    model = map_agent._validated_manifest(raw, "Fringe_Season_1", scan)
+    assert model.kind == "tv_disc"
+    assert [track.makemkv_title for track in model.tracks] == [2, 1]
+
+
 def test_validated_manifest_allows_skipping_tv_play_all() -> None:
     """A play-all playlist is not a theatrical feature. Mapping the episodes is valid."""
     scan = {
@@ -750,6 +799,39 @@ def test_prior_titles_stay_inside_the_current_season(
     assert season_two == {"away"}
     season_one = map_agent._prior_series_episode_titles("cr-season-scope-show-s1-d2")
     assert season_one == {"home"}
+
+
+def test_prior_titles_stop_at_a_gap_or_short_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A missing number or a short extra drops every later episode name."""
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    share = tmp_path / "library"
+    extra = share / "Season 1" / "Show - 1x09 - Extra.mkv"
+    extra.parent.mkdir(parents=True)
+    extra.write_bytes(b"x" * 100)
+    (done / "cr-gap-show-s1-d1.yaml").write_text(
+        "kind: tv_disc\n"
+        "meta:\n  show: Show\n  season: 1\n"
+        "nas:\n  share: " + str(share) + "\n  subdir: Season 1\n"
+        "tracks:\n- episode: '01'\n  title: Pilot\n- episode: '02'\n  title: Next\n",
+        encoding="utf-8",
+    )
+    (done / "cr-gap-show-s1-d2.yaml").write_text(
+        "kind: tv_disc\n"
+        "meta:\n  show: Show\n  season: 1\n"
+        "nas:\n  share: " + str(share) + "\n  subdir: Season 1\n"
+        "tracks:\n- episode: '09'\n  title: Extra\n- episode: '12'\n  title: Later\n",
+        encoding="utf-8",
+    )
+    (done / "cr-gap-show-s1-d4.yaml").write_text(
+        "kind: tv_disc\ntracks:\n- episode: '04'\n  title: Skipped\n",
+        encoding="utf-8",
+    )
+    trusted = map_agent._prior_series_episode_titles("cr-gap-show-s1-d3")
+    assert trusted == {"pilot", "next"}
 
 
 def test_prior_prompt_does_not_continue_other_seasons(

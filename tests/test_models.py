@@ -183,7 +183,7 @@ def test_quoted_comma_title_round_trips() -> None:
 
 
 def test_split_outputs_must_be_two() -> None:
-    with pytest.raises(ValidationError, match="exactly 2 episodes"):
+    with pytest.raises(ValidationError, match="at least 2 episodes"):
         SplitConfig.model_validate(
             {
                 "at_seconds": 600.0,

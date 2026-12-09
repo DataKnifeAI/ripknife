@@ -26,6 +26,7 @@ def test_show_query_strips_season_disc() -> None:
         tvmaze.show_query_from_disc_name("DAN DA DAN: Season One - Disc Two")
         == "DAN DA DAN"
     )
+    assert tvmaze.show_query_from_disc_name("Fringe_Season_1") == "Fringe"
 
 
 def test_fetch_season_episode_names_uses_search_then_episodes() -> None:
@@ -48,8 +49,8 @@ def test_fetch_season_episode_names_uses_search_then_episodes() -> None:
         "DAN DA DAN", 1, opener=open_req
     )
     assert episodes == [
-        (7, "To a Kinder World"),
-        (8, "I've Got This Funny Feeling"),
+        (7, "To a Kinder World", None),
+        (8, "I've Got This Funny Feeling", None),
     ]
     assert any("search/shows" in url for url in calls)
     assert any("/shows/73023/episodes" in url for url in calls)

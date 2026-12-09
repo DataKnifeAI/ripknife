@@ -168,6 +168,7 @@ class KnownDiscFingerprint:
     reject_titles: tuple[str, ...] = ()
     duration_tol_sec: int = 5
     size_tol_bytes: int = 250_000_000
+    animated: bool = False
 
     def display(self) -> str:
         return f"{self.title} ({self.year})"
@@ -210,12 +211,20 @@ def load_fingerprints(path: Path | None = None) -> tuple[KnownDiscFingerprint, .
                 reject_titles=tuple(str(item) for item in raw.get("reject_titles") or ()),
                 duration_tol_sec=int(raw.get("duration_tol_sec", 5)),
                 size_tol_bytes=int(raw.get("size_tol_bytes", 250_000_000)),
+                animated=bool(raw.get("animated")),
             )
         )
     return tuple(loaded)
 
 
 KNOWN_DISC_FINGERPRINTS: tuple[KnownDiscFingerprint, ...] = load_fingerprints()
+
+
+def reload_known_fingerprints(path: Path | None = None) -> tuple[KnownDiscFingerprint, ...]:
+    """Replace the in-memory fingerprint list after a config-dir write."""
+    global KNOWN_DISC_FINGERPRINTS
+    KNOWN_DISC_FINGERPRINTS = load_fingerprints(path)
+    return KNOWN_DISC_FINGERPRINTS
 
 
 def _normalize_disc_label(disc_name: str) -> tuple[str, str, list[str]]:
@@ -249,7 +258,10 @@ def _tokens_are_boilerplate(tokens: list[str]) -> bool:
         if alpha:
             letter_tokens.append(alpha)
     if not letter_tokens:
-        # Digits-only labels (e.g. "01") — treat short ones as uninformative.
+        # Digits-only labels (e.g. "01") are uninformative. A single 3- or
+        # 4-digit token is a title such as "1917" or "300", not a volume id.
+        if len(tokens) == 1 and tokens[0].isdigit() and 3 <= len(tokens[0]) <= 4:
+            return False
         return len(tokens) <= 2
     return all(t in BOILERPLATE_TOKENS for t in letter_tokens)
 
