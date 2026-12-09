@@ -328,6 +328,108 @@ def test_episode_assignment_keeps_order_when_runtimes_match() -> None:
     ]
 
 
+def _fringe_disc1_scan(play_all: dict, episode: dict) -> dict:
+    return {
+        "disc_name": "Fringe_Season_1",
+        "titles": [
+            {"index": 0, "duration_sec": 13929, "audio": [play_all]},
+            {"index": 1, "duration_sec": 3027, "audio": [episode]},
+            {"index": 2, "duration_sec": 4898, "audio": [episode]},
+            {"index": 3, "duration_sec": 731, "audio": [episode]},
+        ],
+        "identification": {"feature_duration_sec": 13929},
+    }
+
+
+_FRINGE_DISC1_EPISODES = [
+    (1, "Pilot", 120),
+    (2, "The Same Old Story", 60),
+    (3, "The Ghost Network", 60),
+    (4, "The Arrival", 60),
+]
+
+
+def test_episode_assignment_splits_play_all_with_the_feature_mix() -> None:
+    """Stereo episode titles lose to the surround mix on the play-all."""
+    surround = {
+        "name": "Surround 5.1",
+        "language": "eng",
+        "codec": "Dolby Digital",
+        "channels": 6,
+        "bitrate_kbps": 640,
+    }
+    stereo = {
+        "name": "Stereo",
+        "language": "eng",
+        "codec": "Dolby Digital",
+        "channels": 2,
+        "bitrate_kbps": 192,
+    }
+    assigned = media_match.episode_title_assignment(
+        _fringe_disc1_scan(surround, stereo),
+        _FRINGE_DISC1_EPISODES,
+    )
+    assert len(assigned) == 1
+    assert assigned[0]["index"] == 0
+    assert [part["episode"] for part in assigned[0]["parts"]] == [1, 2, 3, 4]
+    cuts = assigned[0]["cuts"]
+    assert len(cuts) == 3
+    assert abs(cuts[0] - 4898) < 5
+    assert abs(cuts[1] - (4898 + 3027)) < 5
+    assert abs(cuts[2] - (4898 + 3027 + 3000)) < 5
+
+
+def test_episode_assignment_keeps_separate_titles_with_the_feature_mix() -> None:
+    """A play-all does not replace episode titles that already have the mix."""
+    surround = {
+        "name": "Surround 5.1",
+        "language": "eng",
+        "codec": "Dolby Digital",
+        "channels": 6,
+        "bitrate_kbps": 640,
+    }
+    assigned = media_match.episode_title_assignment(
+        _fringe_disc1_scan(surround, surround),
+        _FRINGE_DISC1_EPISODES,
+    )
+    assert [(item["index"], item["title"]) for item in assigned] == [
+        (2, "Pilot"),
+        (1, "The Same Old Story"),
+    ]
+
+
+def test_feature_title_prefers_surround_over_longer_stereo() -> None:
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "duration_sec": 7200,
+                "audio": [
+                    {
+                        "name": "Stereo",
+                        "channels": 2,
+                        "bitrate_kbps": 192,
+                        "codec": "ac3",
+                    }
+                ],
+            },
+            {
+                "index": 1,
+                "duration_sec": 7160,
+                "audio": [
+                    {
+                        "name": "Surround 5.1",
+                        "channels": 6,
+                        "bitrate_kbps": 640,
+                        "codec": "ac3",
+                    }
+                ],
+            },
+        ]
+    }
+    assert media_match.feature_title_index(scan, 7200) == 1
+
+
 def test_episode_assignment_skips_commentary_only_title() -> None:
     """A same-length title whose audio is only commentary is not the episode."""
     scan = {
@@ -337,6 +439,30 @@ def test_episode_assignment_skips_commentary_only_title() -> None:
                 "duration_sec": 2640,
                 "size_bytes": 100,
                 "audio": [{"name": "Commentary", "language": "eng", "codec": "ac3"}],
+            },
+            {
+                "index": 1,
+                "duration_sec": 2638,
+                "size_bytes": 200,
+                "audio": [{"name": "Surround 5.1", "language": "eng", "codec": "dts"}],
+            },
+        ],
+        "identification": {"feature_duration_sec": 2640},
+    }
+    episodes = [(1, "Pilot", 60), (2, "Next", 60)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [(1, 1)]
+
+
+def test_episode_assignment_skips_documentary_only_title() -> None:
+    """A documentary playlist is not the episode it matches in length."""
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "duration_sec": 2640,
+                "size_bytes": 100,
+                "audio": [{"name": "Documentary", "language": "eng", "codec": "ac3"}],
             },
             {
                 "index": 1,

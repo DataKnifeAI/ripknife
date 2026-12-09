@@ -78,6 +78,8 @@ class AudioInfo:
     name: str = ""
     language: str = ""
     codec: str = ""
+    channels: int = 0
+    bitrate_kbps: int = 0
 
 
 @dataclass
@@ -345,6 +347,13 @@ def check_libredrive(device: str, *, timeout_sec: int = 60) -> LibreDriveStatus:
     return parse_libredrive_output(raw, device=target)
 
 
+def _leading_int(value: str) -> int:
+    match = re.search(r"(\d+)", value)
+    if match is None:
+        return 0
+    return int(match.group(1))
+
+
 def _audio_from_sinfo(attrs: dict[int, str]) -> AudioInfo | None:
     if "audio" not in attrs.get(1, "").casefold():
         return None
@@ -352,6 +361,8 @@ def _audio_from_sinfo(attrs: dict[int, str]) -> AudioInfo | None:
         name=attrs.get(6) or attrs.get(2) or "",
         language=attrs.get(3, ""),
         codec=attrs.get(7, ""),
+        channels=_leading_int(attrs.get(14, "")),
+        bitrate_kbps=_leading_int(attrs.get(13, "")),
     )
 
 
@@ -753,10 +764,10 @@ def pick_feature_title(scan: ScanResult, min_duration_sec: int) -> int:
     """Index for ``auto_feature``. Not the longest playlist.
 
     Obfuscated discs use the dominant cluster. Otherwise title 0 when it
-    meets the minimum, else the largest title that does. Scan rows have
-    duration and size only, so this cannot prefer a near-longest lossless
-    or surround playlist over a slightly longer stereo alternate. Recovery
-    does not call this; ``--title`` is the operator's index.
+    meets the minimum, else the largest title that does. A near-longest
+    title with a better feature mix replaces a longer stereo, commentary,
+    or documentary playlist. Recovery does not call this; ``--title`` is
+    the operator's index.
     """
     from ripknife.title_verify import analyze_obfuscation
 
@@ -786,7 +797,33 @@ def pick_feature_title(scan: ScanResult, min_duration_sec: int) -> int:
         rec = obf.recommended_title
         hint = f"; use title {rec}" if rec is not None else ""
         raise RuntimeError(f"Selected title {best_idx} is a decoy outlier{hint}")
-    return best_idx
+    chosen_dur = pool[best_idx].duration_sec
+    near = [
+        {
+            "index": idx,
+            "duration_sec": info.duration_sec,
+            "audio": [
+                {
+                    "name": audio.name,
+                    "language": audio.language,
+                    "codec": audio.codec,
+                    **({"channels": audio.channels} if audio.channels else {}),
+                    **(
+                        {"bitrate_kbps": audio.bitrate_kbps}
+                        if audio.bitrate_kbps
+                        else {}
+                    ),
+                }
+                for audio in info.audio
+            ],
+        }
+        for idx, info in pool.items()
+        if abs(info.duration_sec - chosen_dur) <= 60
+    ]
+    from ripknife.media_match import feature_title_index
+
+    better = feature_title_index({"titles": near}, chosen_dur)
+    return better if better is not None else best_idx
 
 
 def scan_to_json(scan: ScanResult) -> dict:
@@ -810,6 +847,16 @@ def scan_to_json(scan: ScanResult) -> dict:
                                 "name": audio.name,
                                 "language": audio.language,
                                 "codec": audio.codec,
+                                **(
+                                    {"channels": audio.channels}
+                                    if audio.channels
+                                    else {}
+                                ),
+                                **(
+                                    {"bitrate_kbps": audio.bitrate_kbps}
+                                    if audio.bitrate_kbps
+                                    else {}
+                                ),
                             }
                             for audio in t.audio
                         ]

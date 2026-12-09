@@ -23,10 +23,14 @@ def test_parse_scan_output_keeps_audio_names() -> None:
             'SINFO:0,1,3,0,"eng"',
             'SINFO:0,1,6,0,"Commentary"',
             'SINFO:0,1,7,0,"ac3"',
+            'SINFO:0,1,13,0,"192 Kb/s"',
+            'SINFO:0,1,14,0,"2"',
             'SINFO:0,2,1,0,"Audio"',
             'SINFO:0,2,3,0,"eng"',
             'SINFO:0,2,2,0,"Surround 5.1"',
             'SINFO:0,2,7,0,"dts"',
+            'SINFO:0,2,13,0,"640 Kb/s"',
+            'SINFO:0,2,14,0,"6"',
             'SINFO:0,0,1,0,"Video"',
         ]
     )
@@ -36,8 +40,12 @@ def test_parse_scan_output_keeps_audio_names() -> None:
         ("Commentary", "eng", "ac3"),
         ("Surround 5.1", "eng", "dts"),
     ]
+    assert (audio[0].channels, audio[0].bitrate_kbps) == (2, 192)
+    assert (audio[1].channels, audio[1].bitrate_kbps) == (6, 640)
     payload = scan_to_json(scan)
     assert payload["titles"][0]["audio"][0]["name"] == "Commentary"
+    assert payload["titles"][0]["audio"][1]["channels"] == 6
+    assert payload["titles"][0]["audio"][1]["bitrate_kbps"] == 640
 
 
 def test_build_selection_string_keep_all_with_defaults() -> None:

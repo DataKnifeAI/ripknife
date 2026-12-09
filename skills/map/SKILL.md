@@ -65,8 +65,8 @@ Title research steps (do these in order):
 4. If title_count > 50: treat as likely Blu-ray playlist obfuscation — read duplicate_count, dominant_duration_sec, recommended_title, decoy_indices.
 5. If obfuscation.detected or duplicate_count >= 5:
    - Movies: title_selection.mode auto_feature, or fixed at recommended_title. Add every decoy_indices entry to skips[] with reason "decoy playlist (duration outlier)".
-   - TV: decoy_indices are the duration outliers, usually the play-all. Skip those. Every other title at dominant_duration_sec is its own episode track. Equal episode runtimes are the episode set. Do not skip them as duplicate copies of one feature.
-6. DVD / TV scene-jump risk: skip title 0 play-all; if early indices are suspicious (COPYRIGHT/FBI/WARNING, short duration, Notes-style flags), check later titles (N+1, N+2). Use split for 2-chapter ~20min titles; extract_chapter for play-all-only episodes.
+   - TV: decoy_indices are the duration outliers. When the episode titles carry the feature mix, the long title is the play-all — skip it. When the long title has the better mix, map that title and split it. Every other title at dominant_duration_sec that carries the feature mix is its own episode track. Equal episode runtimes are the episode set. Do not skip them as duplicate copies of one feature.
+6. DVD / TV scene-jump risk: if early indices are suspicious (COPYRIGHT/FBI/WARNING, short duration, Notes-style flags), check later titles (N+1, N+2). Use the title that carries the feature mix. Split a combined title when that mix is only on the combined file. Use extract_chapter only when the scan has a chapter list and the episodes are not already a split.
 7. Cross-reference the registry path in the disc context and completed manifests in the config directory for the same show — match episode numbering and makemkv index style (TINFO vs MSG).
    MakeMKV title index is NOT episode order — do not number 09, 10, … from sequential t9, t10. Pair by playlist/title name, duration, chapter cards, and known episode lists (TheTVDB DVD order), then set makemkv_title to the matching scan index.
 8. Set meta.id to identified slug, meta.disc_name from scan (exact), meta.minlength from meta.json (default 300).
@@ -137,18 +137,21 @@ Manifest requirements:
 - kind tv_disc or movie as appropriate
 - Map episodes using TheTVDB DVD order (TV) or official order (live-action); movies use title_selection + validation floors
 - Do not treat sequential MakeMKV title numbers as episode numbers (see TV episode order above)
-- skips[] for play-all, extras, decoy playlists, skipped angles, suspicious loops
+- skips[] for a play-all whose episode titles already carry the feature mix, and for extras, commentary or documentary copies, decoy playlists, skipped angles, suspicious loops
 - Each skips[] entry is `{ makemkv_title, reason }`. `makemkv_title` is the scan title index.
 - A movie sets `output.dir` to `Movies` and `output.filename` to `Title (Year).mkv`. Put the cut name in `output.edition`.
 - `title_selection.mode: fixed` sets `title_selection.title` to the scan index of the feature.
 - A tv_disc sets meta.show and meta.season. Each tracks[] entry is { slot, makemkv_title, episode, title }. episode is a zero-padded string (`"01"`, `"02"`). slot starts at 1.
 - Each tracks[].makemkv_title must exist in scan, meet minlength, and match expected duration (~7 min theatrical shorts, ~11 min TV cartoons, ~47 min drama, ~23 min anime)
-- Always set stream_defaults (required for correct player audio/subs). audio_default is the feature mix in that language. A commentary, isolated score, or descriptive track is never the default. keep_all_tracks still keeps those tracks in the file.
+- Always set stream_defaults (required for correct player audio/subs). audio_default is the feature mix in that language. A commentary, documentary, isolated score, or descriptive track is never the default. keep_all_tracks still keeps those tracks in the file.
   - English-language movies / live-action TV / English cartoons: keep_all_tracks true, audio_default eng, omit subtitle_default
   - Japanese anime: keep_all_tracks true, audio_default jpn, subtitle_default eng
   - Foreign-language film: audio_default = original language; add subtitle_default eng when English subs should default on
   - Do NOT omit stream_defaults on movies — discs often mark non-English audio as default
-  - A scan title whose audio names are only commentary is the commentary version of that program. Skip it and map the title that carries the feature mix, even when the durations match.
+  - Map the main program, not a documentary or commentary version. The feature mix is the best program audio in audio_default's language: more channels, then lossless, then higher bitrate.
+  - A scan title whose audio is only commentary or documentary is that version. Skip it.
+  - When separate titles and a combined title have the same feature mix, map the separate titles and skip the combined title.
+  - When the combined title has the better mix (surround or lossless) and the separate titles are stereo, commentary, or documentary copies, map the combined title and split it at the episode boundaries. Do not map the weaker copies.
 - Match existing manifest style (stream_defaults, nas, post blocks)
 - **Size floors (`title_selection.min_size_bytes`, `validation.min_size_bytes`):**
   - Defaults are 1 GiB — enough to catch empty rips, not reject real DVDs (~2–5 GB).

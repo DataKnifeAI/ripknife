@@ -199,23 +199,47 @@ def title_rows(scan: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def feature_title_index(scan: dict[str, Any], feature_sec: int | None) -> int | None:
+    """Title nearest the feature length.
+
+    When two titles are that long and one has a better feature mix, that
+    one is the main program. A longer stereo, commentary, or documentary
+    playlist loses to the surround or lossless mix.
+    """
     if feature_sec is None:
         return None
-    best: tuple[int, int] | None = None
+    near: list[dict[str, Any]] = []
     for row in title_rows(scan):
         if not isinstance(row, dict) or "index" not in row:
             continue
         try:
-            idx = int(row["index"])
+            int(row["index"])
             dur = int(row.get("duration_sec") or 0)
         except (TypeError, ValueError):
             continue
-        delta = abs(dur - feature_sec)
-        if delta > 60:
+        if abs(dur - feature_sec) > 60:
             continue
-        if best is None or delta < best[0]:
-            best = (delta, idx)
-    return best[1] if best else None
+        near.append(row)
+    if not near:
+        return None
+    ranks = [_feature_audio_rank(row) for row in near]
+    known = [rank for rank in ranks if rank is not None]
+    if len(known) >= 2 and max(known) > min(known):
+        best = max(
+            near,
+            key=lambda row: (
+                _feature_audio_rank(row) or (-1, -1, -1),
+                -abs(int(row.get("duration_sec") or 0) - feature_sec),
+                -int(row["index"]),
+            ),
+        )
+        return int(best["index"])
+    closest: tuple[int, int] | None = None
+    for row in near:
+        idx = int(row["index"])
+        delta = abs(int(row.get("duration_sec") or 0) - feature_sec)
+        if closest is None or delta < closest[0]:
+            closest = (delta, idx)
+    return closest[1] if closest else None
 
 
 def has_movie_feature_outlier(scan: dict[str, Any], meta: dict[str, Any] | None = None) -> bool:
@@ -313,8 +337,68 @@ def _duration_fits_slot(duration_sec: int, runtime_min: int) -> bool:
     return floor <= duration_sec <= ceiling
 
 
-def _commentary_only_title(row: dict[str, Any]) -> bool:
-    """True when every audio stream on this title is a commentary."""
+# Commentary, documentary, and non-program mixes are not the feature.
+_NON_FEATURE_RE = re.compile(
+    r"commentary|documentary|descriptive|isolated(?:\s+score)?|"
+    r"music\s*(?:&|and)\s*effects",
+    re.IGNORECASE,
+)
+_LOSSLESS_RE = re.compile(r"truehd|dts-hd|dts hd|flac|lpcm|pcm|mlp", re.IGNORECASE)
+
+
+def _is_non_feature_name(name: str) -> bool:
+    return bool(_NON_FEATURE_RE.search(name))
+
+
+def _channels_from_name(name: str) -> int:
+    folded = name.casefold()
+    if "7.1" in folded or "atmos" in folded:
+        return 8
+    if "5.1" in folded or "surround" in folded:
+        return 6
+    if "stereo" in folded:
+        return 2
+    if "mono" in folded:
+        return 1
+    return 0
+
+
+def _feature_audio_rank(row: dict[str, Any]) -> tuple[int, int, int] | None:
+    """Best feature mix on this title: channels, lossless, then bitrate.
+
+    ``None`` means the scan did not list audio. ``(0, 0, 0)`` means every
+    listed mix is commentary, documentary, or otherwise not the program.
+    """
+    audio = row.get("audio")
+    if not isinstance(audio, list) or not audio:
+        return None
+    best: tuple[int, int, int] | None = None
+    saw = False
+    for item in audio:
+        if not isinstance(item, dict):
+            continue
+        saw = True
+        name = str(item.get("name") or "")
+        if _is_non_feature_name(name):
+            continue
+        channels = item.get("channels")
+        if not isinstance(channels, int) or isinstance(channels, bool) or channels <= 0:
+            channels = _channels_from_name(name)
+        bitrate = item.get("bitrate_kbps")
+        if not isinstance(bitrate, int) or isinstance(bitrate, bool) or bitrate <= 0:
+            bitrate = 0
+        codec = str(item.get("codec") or "")
+        lossless = 1 if _LOSSLESS_RE.search(codec) or _LOSSLESS_RE.search(name) else 0
+        rank = (int(channels), lossless, int(bitrate))
+        if best is None or rank > best:
+            best = rank
+    if not saw:
+        return None
+    return best if best is not None else (0, 0, 0)
+
+
+def _non_feature_title(row: dict[str, Any]) -> bool:
+    """True when every audio stream is commentary, documentary, or similar."""
     audio = row.get("audio")
     if not isinstance(audio, list) or not audio:
         return False
@@ -323,7 +407,7 @@ def _commentary_only_title(row: dict[str, Any]) -> bool:
         for item in audio
         if isinstance(item, dict)
     ]
-    return bool(names) and all("commentary" in name.casefold() for name in names)
+    return bool(names) and all(_is_non_feature_name(name) for name in names)
 
 
 def _typical_program_sec(runtime_min: int) -> int:
@@ -369,16 +453,19 @@ def _assignment_row(
     index: int,
     duration_sec: int,
     chosen: list[tuple[int, str, int]],
+    *,
+    cuts: list[float] | None = None,
 ) -> dict[str, Any]:
     parts = [
         {"episode": number, "title": name, "runtime_min": runtime_min}
         for number, name, runtime_min in chosen
     ]
-    cuts = (
-        [round(duration_sec * part / len(parts), 1) for part in range(1, len(parts))]
-        if len(parts) > 1
-        else []
-    )
+    if cuts is None:
+        cuts = (
+            [round(duration_sec * part / len(parts), 1) for part in range(1, len(parts))]
+            if len(parts) > 1
+            else []
+        )
     first = parts[0]
     return {
         "index": index,
@@ -391,6 +478,86 @@ def _assignment_row(
     }
 
 
+def _mixed_span_count(
+    duration_sec: int,
+    episodes: list[tuple[int, str, int]],
+) -> int:
+    """How many catalog episodes, in order, this title holds.
+
+    Lengths may differ. A pilot plus hour-long episodes still matches when
+    their program lengths add up to the file.
+    """
+    if not episodes:
+        return 0
+    acc = 0
+    matched = 0
+    for count, episode in enumerate(episodes, start=1):
+        acc += _typical_program_sec(int(episode[2]))
+        slack = 120 * count
+        if abs(duration_sec - acc) <= slack:
+            matched = count
+        if acc > duration_sec + slack:
+            break
+    return matched
+
+
+def _scaled_cuts(duration_sec: int, pieces: list[int]) -> list[float]:
+    total = sum(pieces)
+    if total <= 0 or len(pieces) < 2:
+        return []
+    scale = duration_sec / total
+    acc = 0.0
+    cuts: list[float] = []
+    for piece in pieces[:-1]:
+        acc += piece * scale
+        cuts.append(round(acc, 1))
+    return cuts
+
+
+def _piece_lengths(
+    episodes: list[tuple[int, str, int]],
+    copies: list[dict[str, Any]],
+) -> list[int]:
+    """Program length of each episode inside a combined title.
+
+    A separate copy of an episode supplies its real duration. The rest use
+    the catalog program length.
+    """
+    unused = list(copies)
+    pieces: list[int] = []
+    for episode in episodes:
+        typical = _typical_program_sec(int(episode[2]))
+        fits = [
+            row
+            for row in unused
+            if _duration_fits_slot(int(row.get("duration_sec") or 0), int(episode[2]))
+        ]
+        if not fits:
+            pieces.append(typical)
+            continue
+        chosen = min(
+            fits,
+            key=lambda row: abs(int(row.get("duration_sec") or 0) - typical),
+        )
+        unused.remove(chosen)
+        pieces.append(int(chosen.get("duration_sec") or typical))
+    return pieces
+
+
+def _span_row(
+    source: dict[str, Any],
+    episodes: list[tuple[int, str, int]],
+    copies: list[dict[str, Any]],
+) -> dict[str, Any]:
+    duration = int(source.get("duration_sec") or 0)
+    return _assignment_row(
+        int(source["index"]),
+        duration,
+        episodes,
+        cuts=_scaled_cuts(duration, _piece_lengths(episodes, copies)),
+    )
+
+
 def episode_title_assignment(
     scan: dict[str, Any],
     episodes: list[tuple],
@@ -401,6 +568,11 @@ def episode_title_assignment(
     82 minutes on the disc, so a tight runtime match misses it. When slots
     differ, the longest title is the longest episode. When every slot is the
     same, keep disc order and episode order.
+
+    A combined title wins when it is the only copy of those episodes, or
+    when its feature mix is better than the separate titles. Stereo,
+    commentary, and documentary copies of a surround play-all are skipped
+    and the play-all is split.
     """
     from ripknife.tvmaze import episode_fields
 
@@ -411,6 +583,7 @@ def episode_title_assignment(
     feature = feature_duration_sec(scan)
     feat_idx = feature_title_index(scan, feature) if feature is not None else None
     measured: list[tuple[int, int, int]] = []
+    kept: list[dict[str, Any]] = []
     for row in title_rows(scan):
         if not isinstance(row, dict) or "index" not in row:
             continue
@@ -422,21 +595,101 @@ def episode_title_assignment(
             continue
         if dur < _MIN_EPISODE_SEC:
             continue
-        if _commentary_only_title(row):
+        if _non_feature_title(row):
             continue
         measured.append((idx, dur, size))
+        kept.append(row)
     if not measured:
         return []
     ordered_eps = sorted(parsed, key=lambda episode: episode[0])
-    if len({episode[2] for episode in parsed}) == 1:
-        return _assign_even_episodes(ordered_eps, measured)
+    preferred = _play_all_with_better_mix(ordered_eps, kept)
+    if preferred is not None:
+        return preferred
+    return _assign_by_runtime(ordered_eps, measured, feat_idx, feature)
+
+
+def _titles_inside(
+    duration_sec: int,
+    episodes: list[tuple[int, str, int]],
+    rows: list[dict[str, Any]],
+    source_index: int,
+) -> list[dict[str, Any]]:
+    """Episode-length titles covered by a combined file, excluding copies of it."""
+    covered: list[dict[str, Any]] = []
+    for row in rows:
+        if int(row["index"]) == source_index:
+            continue
+        dur = int(row.get("duration_sec") or 0)
+        if abs(dur - duration_sec) <= 60:
+            continue
+        if any(_duration_fits_slot(dur, int(episode[2])) for episode in episodes):
+            covered.append(row)
+    return covered
+
+
+def _play_all_with_better_mix(
+    episodes: list[tuple[int, str, int]],
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]] | None:
+    """Split a combined title when it holds the feature mix.
+
+    Separate titles that already carry that mix stay. A combined title with
+    no separate episode titles is still the source. Stereo or commentary
+    copies lose to a surround or lossless play-all.
+    """
+    if not rows:
+        return None
+    longest = max(
+        rows,
+        key=lambda row: (int(row.get("duration_sec") or 0), -int(row["index"])),
+    )
+    duration = int(longest.get("duration_sec") or 0)
+    span = _mixed_span_count(duration, episodes)
+    if span < 2:
+        return None
+    covered_eps = episodes[:span]
+    copies = _titles_inside(duration, covered_eps, rows, int(longest["index"]))
+    if copies:
+        long_rank = _feature_audio_rank(longest)
+        if long_rank is None:
+            return None
+        copy_ranks = [_feature_audio_rank(row) for row in copies]
+        if any(rank is None or rank >= long_rank for rank in copy_ranks):
+            return None
+    used = {int(longest["index"])} | {int(row["index"]) for row in copies}
+    assigned = [_span_row(longest, covered_eps, copies)]
+    leftover = [row for row in rows if int(row["index"]) not in used]
+    tail = episodes[span:]
+    if leftover and tail:
+        measured = [
+            (
+                int(row["index"]),
+                int(row.get("duration_sec") or 0),
+                int(row.get("size_bytes") or 0),
+            )
+            for row in leftover
+        ]
+        assigned.extend(_assign_by_runtime(tail, measured, None, None))
+    return assigned
+
+
+def _assign_by_runtime(
+    episodes: list[tuple[int, str, int]],
+    measured: list[tuple[int, int, int]],
+    feat_idx: int | None,
+    feature: int | None,
+) -> list[dict[str, Any]]:
+    if not measured or not episodes:
+        return []
+    if len({episode[2] for episode in episodes}) == 1:
+        return _assign_even_episodes(episodes, measured)
     singles = [
         (idx, dur)
         for idx, dur, _size in measured
         if feat_idx is None or idx != feat_idx
         if feature is None or abs(dur - feature) > 60
     ]
-    return _assign_uneven_slots(ordered_eps, singles)
+    return _assign_uneven_slots(episodes, singles)
 
 
 def _assign_uneven_slots(
