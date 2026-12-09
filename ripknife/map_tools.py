@@ -359,6 +359,12 @@ class MapToolSession:
                     "\nEarlier episode titles from this season are already on "
                     "prior discs; do not map them again."
                 )
+        elif media_match.catalog_runtimes_incomplete(unused):
+            instruction = (
+                "Some unused episodes have no catalog runtime. Map every one "
+                "of them in order, including those. Do not drop an episode "
+                "because its runtime is missing, and do not stop."
+            )
         elif _episodes_have_runtimes(unused):
             instruction = (
                 "No title on this disc fits an unused episode slot. "
@@ -696,6 +702,8 @@ def _assignment_error(
     """Reject tracks that ignore a runtime assignment or invent chapter splits."""
     assigned = media_match.episode_title_assignment(scan, episodes)
     if not assigned:
+        if media_match.catalog_runtimes_incomplete(episodes):
+            return None
         if _episodes_have_runtimes(episodes):
             return (
                 "no title fits an unused episode slot. "
@@ -760,6 +768,27 @@ def _stamp_assigned_cuts(track: dict[str, Any], item: dict[str, Any]) -> None:
     split["cuts"] = [float(cut) for cut in cuts]
 
 
+def _episode_number(value: object) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+        return number if number >= 1 else None
+    return None
+
+
+def _episode_number_mismatch(got: object, wanted: object, index: object) -> str | None:
+    left = _episode_number(got)
+    right = _episode_number(wanted)
+    if left is not None and right is not None and left == right:
+        return None
+    label = f"{right:02d}" if right is not None else str(wanted)
+    shown = got if got not in (None, "") else "(blank)"
+    return f"title {index} is episode {label}, not {shown}."
+
+
 def _split_mismatch(track: dict[str, Any], item: dict[str, Any]) -> str | None:
     """Return an error when this track does not carry the assigned episodes."""
     parts = _assignment_parts(item)
@@ -771,6 +800,11 @@ def _split_mismatch(track: dict[str, Any], item: dict[str, Any]) -> str | None:
         wanted = str(parts[0]["title"])
         if title.casefold() != wanted.casefold():
             return f"title {index} is {wanted}, not {title or '(blank)'}."
+        mismatch = _episode_number_mismatch(
+            track.get("episode"), parts[0]["episode"], index
+        )
+        if mismatch:
+            return mismatch
         return None
     split = track.get("split")
     if not isinstance(split, dict):
@@ -785,6 +819,9 @@ def _split_mismatch(track: dict[str, Any], item: dict[str, Any]) -> str | None:
         wanted = str(part["title"])
         if got.casefold() != wanted.casefold():
             return f"title {index} split is {wanted}, not {got or '(blank)'}."
+        mismatch = _episode_number_mismatch(output.get("episode"), part["episode"], index)
+        if mismatch:
+            return mismatch
     cuts = item.get("cuts") or []
     bounds = split.get("cuts")
     if not isinstance(bounds, list) or not bounds:

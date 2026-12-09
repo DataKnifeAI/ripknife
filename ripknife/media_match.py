@@ -558,6 +558,17 @@ def _span_row(
     )
 
 
+def catalog_runtimes_incomplete(episodes: list[tuple]) -> bool:
+    """True when a catalog row has no runtime.
+
+    Assignment cannot drop that row without renumbering the ones after it.
+    Callers leave the map unenforced instead of stopping.
+    """
+    from ripknife.tvmaze import episode_fields
+
+    return any(episode_fields(episode)[2] is None for episode in episodes)
+
+
 def episode_title_assignment(
     scan: dict[str, Any],
     episodes: list[tuple],
@@ -577,8 +588,9 @@ def episode_title_assignment(
     from ripknife.tvmaze import episode_fields
 
     parsed = [episode_fields(episode) for episode in episodes]
-    parsed = [episode for episode in parsed if episode[2] is not None]
-    if not parsed:
+    if not parsed or any(episode[2] is None for episode in parsed):
+        # A missing runtime is still that episode. Dropping it shifts every
+        # later title onto the wrong number, so do not enforce a map.
         return []
     feature = feature_duration_sec(scan)
     feat_idx = feature_title_index(scan, feature) if feature is not None else None
@@ -677,17 +689,22 @@ def _assign_by_runtime(
     episodes: list[tuple[int, str, int]],
     measured: list[tuple[int, int, int]],
     feat_idx: int | None,
-    feature: int | None,
+    _feature: int | None,
 ) -> list[dict[str, Any]]:
     if not measured or not episodes:
         return []
     if len({episode[2] for episode in episodes}) == 1:
         return _assign_even_episodes(episodes, measured)
+    play_all: tuple[int, int] | None = None
+    if feat_idx is not None:
+        for idx, dur, _size in measured:
+            if idx == feat_idx and _mixed_span_count(dur, episodes) >= 2:
+                play_all = (idx, dur)
+                break
     singles = [
         (idx, dur)
         for idx, dur, _size in measured
-        if feat_idx is None or idx != feat_idx
-        if feature is None or abs(dur - feature) > 60
+        if play_all is None or (idx != play_all[0] and abs(dur - play_all[1]) > 60)
     ]
     return _assign_uneven_slots(episodes, singles)
 

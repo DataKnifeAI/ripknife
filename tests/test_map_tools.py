@@ -932,3 +932,56 @@ def test_request_map_with_tools_validation_retry(tmp_path: Path) -> None:
     assert errors["n"] == 2
     assert calls["n"] == 2
     assert reply.action == "write"
+
+
+def test_split_mismatch_rejects_renumbered_episode() -> None:
+    """The episode number has to match, including 1 and \"01\"."""
+    item = {
+        "index": 2,
+        "episode": 1,
+        "title": "Pilot",
+        "parts": [{"episode": 1, "title": "Pilot"}],
+    }
+    renamed = {"episode": "09", "title": "Pilot"}
+    assert map_tools._split_mismatch(renamed, item) == "title 2 is episode 01, not 09."
+    assert map_tools._split_mismatch({"episode": "01", "title": "Pilot"}, item) is None
+    assert map_tools._split_mismatch({"episode": 1, "title": "Pilot"}, item) is None
+    split_item = {
+        "index": 0,
+        "parts": [
+            {"episode": 1, "title": "Pilot"},
+            {"episode": 2, "title": "The Same Old Story"},
+        ],
+        "cuts": [100.0],
+    }
+    split_track = {
+        "split": {
+            "cuts": [100],
+            "outputs": [
+                {"episode": "09", "title": "Pilot"},
+                {"episode": "02", "title": "The Same Old Story"},
+            ],
+        }
+    }
+    assert map_tools._split_mismatch(split_track, split_item) == (
+        "title 0 is episode 01, not 09."
+    )
+
+
+def test_assignment_error_skips_enforcement_when_runtime_missing() -> None:
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2600},
+            {"index": 1, "duration_sec": 2610},
+            {"index": 2, "duration_sec": 2590},
+        ]
+    }
+    episodes = [(1, "One", 60), (2, "Two", None), (3, "Three", 60)]
+    manifest = {
+        "tracks": [
+            {"makemkv_title": 0, "episode": "01", "title": "One"},
+            {"makemkv_title": 1, "episode": "02", "title": "Two"},
+            {"makemkv_title": 2, "episode": "03", "title": "Three"},
+        ]
+    }
+    assert map_tools._assignment_error(manifest, scan, episodes) is None

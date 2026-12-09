@@ -223,6 +223,40 @@ def test_classify_feature_plus_trailer_without_recorded_duration() -> None:
     assert media_match.classify_disc_shape(data) is media_match.DiscShape.MOVIE
 
 
+def test_episode_assignment_keeps_longest_episode_when_runtimes_differ() -> None:
+    """The longest file is an episode when it does not span several slots."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2820},
+            {"index": 1, "duration_sec": 2520},
+            {"index": 2, "duration_sec": 2460},
+        ],
+        "identification": {"feature_duration_sec": 2820},
+    }
+    episodes = [(1, "One", 70), (2, "Two", 60), (3, "Three", 55)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+    ]
+
+
+def test_episode_assignment_skips_enforcement_when_runtime_missing() -> None:
+    """A missing runtime must not move the next title onto that number."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2600},
+            {"index": 1, "duration_sec": 2610},
+            {"index": 2, "duration_sec": 2590},
+        ],
+        "identification": {"feature_duration_sec": 2610},
+    }
+    episodes = [(1, "One", 60), (2, "Two", None), (3, "Three", 60)]
+    assert media_match.catalog_runtimes_incomplete(episodes)
+    assert media_match.episode_title_assignment(scan, episodes) == []
+
+
 def test_episode_assignment_pairs_longest_slot_with_longest_title() -> None:
     """Pilot's 120-minute slot is the 82-minute title, not the 50-minute one."""
     scan = {
