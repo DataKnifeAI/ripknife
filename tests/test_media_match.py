@@ -223,6 +223,40 @@ def test_classify_feature_plus_trailer_without_recorded_duration() -> None:
     assert media_match.classify_disc_shape(data) is media_match.DiscShape.MOVIE
 
 
+def test_episode_assignment_keeps_longest_episode_when_runtimes_differ() -> None:
+    """The longest file is an episode when it does not span several slots."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2820},
+            {"index": 1, "duration_sec": 2520},
+            {"index": 2, "duration_sec": 2460},
+        ],
+        "identification": {"feature_duration_sec": 2820},
+    }
+    episodes = [(1, "One", 70), (2, "Two", 60), (3, "Three", 55)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+    ]
+
+
+def test_episode_assignment_skips_enforcement_when_runtime_missing() -> None:
+    """A missing runtime must not move the next title onto that number."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2600},
+            {"index": 1, "duration_sec": 2610},
+            {"index": 2, "duration_sec": 2590},
+        ],
+        "identification": {"feature_duration_sec": 2610},
+    }
+    episodes = [(1, "One", 60), (2, "Two", None), (3, "Three", 60)]
+    assert media_match.catalog_runtimes_incomplete(episodes)
+    assert media_match.episode_title_assignment(scan, episodes) == []
+
+
 def test_episode_assignment_pairs_longest_slot_with_longest_title() -> None:
     """Pilot's 120-minute slot is the 82-minute title, not the 50-minute one."""
     scan = {
@@ -248,6 +282,69 @@ def test_episode_assignment_pairs_longest_slot_with_longest_title() -> None:
     ]
 
 
+def test_episode_assignment_splits_joined_playlist() -> None:
+    """A 100-minute file is the next two episodes, not one slot and not a skip."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 12006},
+            {"index": 1, "duration_sec": 2994},
+            {"index": 2, "duration_sec": 2985},
+            {"index": 3, "duration_sec": 6025},
+        ],
+        "identification": {"feature_duration_sec": 12006},
+    }
+    episodes = [
+        (7, "In Which We Meet Mr. Jones", 60),
+        (8, "The Equation", 60),
+        (9, "The Dreamscape", 60),
+        (10, "Safe", 60),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [
+        (item["index"], [part["episode"] for part in item["parts"]]) for item in assigned
+    ] == [
+        (1, [7]),
+        (2, [8]),
+        (3, [9, 10]),
+    ]
+    assert assigned[2]["cuts"] == [3012.5]
+
+
+def test_episode_assignment_splits_a_play_all_with_no_parts() -> None:
+    """Four episodes that exist only as the play-all are cut out of that file."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 12021},
+            {"index": 1, "duration_sec": 628},
+            {"index": 2, "duration_sec": 561},
+            {"index": 3, "duration_sec": 547},
+        ],
+        "identification": {"feature_duration_sec": 12021},
+    }
+    episodes = [(number, f"Episode {number}", 60) for number in range(11, 15)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert len(assigned) == 1
+    assert assigned[0]["index"] == 0
+    assert [part["episode"] for part in assigned[0]["parts"]] == [11, 12, 13, 14]
+    assert len(assigned[0]["cuts"]) == 3
+
+
+def test_episode_assignment_prefers_play_all_over_one_part() -> None:
+    """One separate title plus a four-episode play-all is the whole play-all."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 3017},
+            {"index": 1, "duration_sec": 11884},
+            {"index": 4, "duration_sec": 11868},
+        ],
+        "identification": {"feature_duration_sec": 11884},
+    }
+    episodes = [(number, f"Episode {number}", 60) for number in range(15, 19)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [item["index"] for item in assigned] == [1]
+    assert [part["episode"] for part in assigned[0]["parts"]] == [15, 16, 17, 18]
+
+
 def test_episode_assignment_keeps_order_when_runtimes_match() -> None:
     scan = {
         "titles": [
@@ -262,6 +359,179 @@ def test_episode_assignment_keeps_order_when_runtimes_match() -> None:
     assert [(item["index"], item["episode"]) for item in assigned] == [
         (1, 1),
         (2, 2),
+    ]
+
+
+def _fringe_disc1_scan(play_all: dict, episode: dict) -> dict:
+    return {
+        "disc_name": "Fringe_Season_1",
+        "titles": [
+            {"index": 0, "duration_sec": 13929, "audio": [play_all]},
+            {"index": 1, "duration_sec": 3027, "audio": [episode]},
+            {"index": 2, "duration_sec": 4898, "audio": [episode]},
+            {"index": 3, "duration_sec": 731, "audio": [episode]},
+        ],
+        "identification": {"feature_duration_sec": 13929},
+    }
+
+
+_FRINGE_DISC1_EPISODES = [
+    (1, "Pilot", 120),
+    (2, "The Same Old Story", 60),
+    (3, "The Ghost Network", 60),
+    (4, "The Arrival", 60),
+]
+
+
+def test_episode_assignment_splits_play_all_with_the_feature_mix() -> None:
+    """Stereo episode titles lose to the surround mix on the play-all."""
+    surround = {
+        "name": "Surround 5.1",
+        "language": "eng",
+        "codec": "Dolby Digital",
+        "channels": 6,
+        "bitrate_kbps": 640,
+    }
+    stereo = {
+        "name": "Stereo",
+        "language": "eng",
+        "codec": "Dolby Digital",
+        "channels": 2,
+        "bitrate_kbps": 192,
+    }
+    assigned = media_match.episode_title_assignment(
+        _fringe_disc1_scan(surround, stereo),
+        _FRINGE_DISC1_EPISODES,
+    )
+    assert len(assigned) == 1
+    assert assigned[0]["index"] == 0
+    assert [part["episode"] for part in assigned[0]["parts"]] == [1, 2, 3, 4]
+    cuts = assigned[0]["cuts"]
+    assert len(cuts) == 3
+    assert abs(cuts[0] - 4898) < 5
+    assert abs(cuts[1] - (4898 + 3027)) < 5
+    assert abs(cuts[2] - (4898 + 3027 + 3000)) < 5
+
+
+def test_episode_assignment_keeps_separate_titles_with_the_feature_mix() -> None:
+    """A play-all does not replace episode titles that already have the mix."""
+    surround = {
+        "name": "Surround 5.1",
+        "language": "eng",
+        "codec": "Dolby Digital",
+        "channels": 6,
+        "bitrate_kbps": 640,
+    }
+    assigned = media_match.episode_title_assignment(
+        _fringe_disc1_scan(surround, surround),
+        _FRINGE_DISC1_EPISODES,
+    )
+    assert [(item["index"], item["title"]) for item in assigned] == [
+        (2, "Pilot"),
+        (1, "The Same Old Story"),
+    ]
+
+
+def test_feature_title_prefers_surround_over_longer_stereo() -> None:
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "duration_sec": 7200,
+                "audio": [
+                    {
+                        "name": "Stereo",
+                        "channels": 2,
+                        "bitrate_kbps": 192,
+                        "codec": "ac3",
+                    }
+                ],
+            },
+            {
+                "index": 1,
+                "duration_sec": 7160,
+                "audio": [
+                    {
+                        "name": "Surround 5.1",
+                        "channels": 6,
+                        "bitrate_kbps": 640,
+                        "codec": "ac3",
+                    }
+                ],
+            },
+        ]
+    }
+    assert media_match.feature_title_index(scan, 7200) == 1
+
+
+def test_episode_assignment_skips_commentary_only_title() -> None:
+    """A same-length title whose audio is only commentary is not the episode."""
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "duration_sec": 2640,
+                "size_bytes": 100,
+                "audio": [{"name": "Commentary", "language": "eng", "codec": "ac3"}],
+            },
+            {
+                "index": 1,
+                "duration_sec": 2638,
+                "size_bytes": 200,
+                "audio": [{"name": "Surround 5.1", "language": "eng", "codec": "dts"}],
+            },
+        ],
+        "identification": {"feature_duration_sec": 2640},
+    }
+    episodes = [(1, "Pilot", 60), (2, "Next", 60)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [(1, 1)]
+
+
+def test_episode_assignment_skips_documentary_only_title() -> None:
+    """A documentary playlist is not the episode it matches in length."""
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "duration_sec": 2640,
+                "size_bytes": 100,
+                "audio": [{"name": "Documentary", "language": "eng", "codec": "ac3"}],
+            },
+            {
+                "index": 1,
+                "duration_sec": 2638,
+                "size_bytes": 200,
+                "audio": [{"name": "Surround 5.1", "language": "eng", "codec": "dts"}],
+            },
+        ],
+        "identification": {"feature_duration_sec": 2640},
+    }
+    episodes = [(1, "Pilot", 60), (2, "Next", 60)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [(1, 1)]
+
+
+def test_episode_assignment_keeps_same_length_episodes() -> None:
+    """Equal episode titles are not copies of a play-all. Same byte size is."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2637, "size_bytes": 100},
+            {"index": 1, "duration_sec": 2636, "size_bytes": 200},
+            {"index": 2, "duration_sec": 2637, "size_bytes": 300},
+            {"index": 5, "duration_sec": 2637, "size_bytes": 100},
+            {"index": 6, "duration_sec": 340, "size_bytes": 10},
+            {"index": 7, "duration_sec": 2637, "size_bytes": 400},
+        ],
+        "identification": {"feature_duration_sec": 2637},
+    }
+    episodes = [(number, f"Episode {number}", 60) for number in range(1, 9)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (7, 4),
     ]
 
 

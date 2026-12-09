@@ -172,6 +172,325 @@ def test_lookup_tv_underscore_season_play_all(
     assert "extract_chapter" in chaptered.payload["error"]
 
 
+def test_lookup_tv_continues_after_prior_episodes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Disc 3 must not be remapped as Pilot after those titles are already used."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [
+            (1, "Pilot", 120),
+            (2, "The Same Old Story", 60),
+            (3, "The Ghost Network", 60),
+            (4, "The Arrival", 60),
+            (5, "Power Hungry", 60),
+            (6, "The Cure", 60),
+            (7, "In Which We Meet Mr. Jones", 60),
+            (8, "The Equation", 60),
+            (9, "The Dreamscape", 60),
+            (10, "Safe", 60),
+        ],
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "fringe-season-1-disc-3.scan.json"
+    meta = pending / "fringe-season-1-disc-3.meta.json"
+    payload = {
+        "disc_name": "Fringe Season 1 Disc 3",
+        "titles": [
+            {"index": 0, "duration_sec": 12006},
+            {"index": 1, "duration_sec": 2994},
+            {"index": 2, "duration_sec": 2985},
+            {"index": 3, "duration_sec": 6025},
+        ],
+        "identification": {
+            "bluray_title": "Fringe Season 1 Disc 3",
+            "feature_duration_sec": 12006,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    used = {
+        "pilot",
+        "the same old story",
+        "the ghost network",
+        "the arrival",
+        "power hungry",
+        "the cure",
+    }
+    session = map_tools.MapToolSession(
+        "fringe-season-1-disc-3",
+        scan,
+        meta,
+        used_episode_titles=lambda _disc_id: used,
+    )
+    out = session.run(map_tools.TOOL_TV, {})
+    assert out.payload["ok"] is True
+    assert out.payload["episodes"][0]["name"] == "In Which We Meet Mr. Jones"
+    assert [
+        (item["index"], [part["title"] for part in item["parts"]])
+        for item in out.payload["assignment"]
+    ] == [
+        (1, ["In Which We Meet Mr. Jones"]),
+        (2, ["The Equation"]),
+        (3, ["The Dreamscape", "Safe"]),
+    ]
+    assert "prior discs" in out.payload["instruction"]
+    assert "split at" in out.payload["instruction"]
+    reused = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": {
+                "kind": "tv_disc",
+                "meta": {
+                    "id": "fringe-season-1-disc-3",
+                    "disc_name": "Fringe Season 1 Disc 3",
+                    "show": "Fringe",
+                    "season": 1,
+                },
+                "output": {"season_dir": "Fringe/Season 1"},
+                "tracks": [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 3,
+                        "episode": "01",
+                        "title": "Pilot",
+                    }
+                ],
+            },
+        },
+    )
+    assert reused.payload["ok"] is False
+    assert "In Which We Meet Mr. Jones" in reused.payload["error"]
+    accepted = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": {
+                "kind": "tv_disc",
+                "meta": {
+                    "id": "fringe-season-1-disc-3",
+                    "disc_name": "Fringe Season 1 Disc 3",
+                    "show": "Fringe",
+                    "season": 1,
+                },
+                "output": {"season_dir": "Fringe/Season 1"},
+                "tracks": [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 1,
+                        "episode": "07",
+                        "title": "In Which We Meet Mr. Jones",
+                    },
+                    {
+                        "slot": 2,
+                        "makemkv_title": 2,
+                        "episode": "08",
+                        "title": "The Equation",
+                    },
+                    {
+                        "slot": 3,
+                        "makemkv_title": 3,
+                        "split": {
+                            "at_seconds": 3012.5,
+                            "outputs": [
+                                {"episode": "09", "title": "The Dreamscape"},
+                                {"episode": "10", "title": "Safe"},
+                            ],
+                        },
+                    },
+                ],
+            },
+        },
+    )
+    assert accepted.payload["ok"] is True
+    assert accepted.final is not None
+    assert accepted.final.action == "write"
+    sloppy = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": {
+                "kind": "tv_disc",
+                "meta": {
+                    "id": "fringe-season-1-disc-3",
+                    "disc_name": "Fringe Season 1 Disc 3",
+                    "show": "Fringe",
+                    "season": 1,
+                },
+                "output": {"season_dir": "Fringe/Season 1"},
+                "tracks": [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 1,
+                        "episode": "07",
+                        "title": "In Which We Meet Mr. Jones",
+                    },
+                    {
+                        "slot": 2,
+                        "makemkv_title": 2,
+                        "episode": "08",
+                        "title": "The Equation",
+                    },
+                    {
+                        "slot": 3,
+                        "makemkv_title": 3,
+                        "split": {
+                            "cuts": [1, 9999],
+                            "outputs": [
+                                {"episode": "09", "title": "The Dreamscape"},
+                                {"episode": "10", "title": "Safe"},
+                            ],
+                        },
+                    },
+                ],
+            },
+        },
+    )
+    assert sloppy.payload["ok"] is True
+    assert sloppy.final is not None
+    written = sloppy.final.manifest
+    assert written is not None
+    assert written["tracks"][2]["split"]["cuts"] == [3012.5]
+    assert "at_seconds" not in written["tracks"][2]["split"]
+
+
+def _tv_manifest(disc_id: str, disc_name: str, tracks: list[dict]) -> dict:
+    return {
+        "kind": "tv_disc",
+        "meta": {
+            "id": disc_id,
+            "disc_name": disc_name,
+            "show": "Fringe",
+            "season": 1,
+        },
+        "output": {"season_dir": "Fringe/Season 1"},
+        "tracks": tracks,
+    }
+
+
+def test_lookup_tv_rejects_stop_while_an_episode_is_assigned(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A 50-minute title still has to be written; extras do not cancel the map."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [
+            (12, "The No-Brainer", 60),
+            (13, "The Transformation", 60),
+        ],
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "fringe-season-1-disc-5.scan.json"
+    meta = pending / "fringe-season-1-disc-5.meta.json"
+    payload = {
+        "disc_name": "Fringe Season 1 Disc 5",
+        "titles": [
+            {"index": 0, "duration_sec": 3017},
+            {"index": 1, "duration_sec": 11884},
+            {"index": 2, "duration_sec": 604},
+            {"index": 4, "duration_sec": 11868},
+        ],
+        "identification": {
+            "bluray_title": "Fringe Season 1 Disc 5",
+            "feature_duration_sec": 11884,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession("fringe-season-1-disc-5", scan, meta)
+    looked = session.run(map_tools.TOOL_TV, {})
+    assert [(item["index"], item["title"]) for item in looked.payload["assignment"]] == [
+        (0, "The No-Brainer"),
+    ]
+    stopped = session.run(map_tools.TOOL_SUBMIT, {"action": "stop", "reason": "extras"})
+    assert stopped.final is None
+    assert stopped.payload["ok"] is False
+    assert "The No-Brainer" in stopped.payload["error"]
+    written = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": _tv_manifest(
+                "fringe-season-1-disc-5",
+                "Fringe Season 1 Disc 5",
+                [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 0,
+                        "episode": "12",
+                        "title": "The No-Brainer",
+                    }
+                ],
+            ),
+        },
+    )
+    assert written.payload["ok"] is True
+    assert written.final is not None
+
+
+def test_lookup_tv_refuses_to_name_extras_as_episodes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A play-all plus ten-minute extras is not the next three episodes."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [
+            (9, "The Dreamscape", 60),
+            (10, "Safe", 60),
+            (11, "Bound", 60),
+        ],
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "fringe-season-1-disc-4.scan.json"
+    meta = pending / "fringe-season-1-disc-4.meta.json"
+    payload = {
+        "disc_name": "Fringe Season 1 Disc 4",
+        "titles": [
+            {"index": 0, "duration_sec": 12021},
+            {"index": 1, "duration_sec": 628},
+            {"index": 2, "duration_sec": 561},
+            {"index": 3, "duration_sec": 547},
+        ],
+        "identification": {
+            "bluray_title": "Fringe Season 1 Disc 4",
+            "feature_duration_sec": 12021,
+        },
+    }
+    scan.write_text(json.dumps(payload), encoding="utf-8")
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession("fringe-season-1-disc-4", scan, meta)
+    looked = session.run(map_tools.TOOL_TV, {})
+    assert "assignment" not in looked.payload
+    assert "action=stop" in looked.payload["instruction"]
+    written = session.run(
+        map_tools.TOOL_SUBMIT,
+        {
+            "action": "write",
+            "manifest": _tv_manifest(
+                "fringe-season-1-disc-4",
+                "Fringe Season 1 Disc 4",
+                [
+                    {
+                        "slot": 1,
+                        "makemkv_title": 1,
+                        "episode": "09",
+                        "title": "The Dreamscape",
+                    }
+                ],
+            ),
+        },
+    )
+    assert written.payload["ok"] is False
+    assert "no title fits" in written.payload["error"]
+    stopped = session.run(map_tools.TOOL_SUBMIT, {"action": "stop"})
+    assert stopped.final is not None
+    assert stopped.final.action == "stop"
+
+
 def test_lookup_tv_keeps_season_disc_with_long_title(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -613,3 +932,56 @@ def test_request_map_with_tools_validation_retry(tmp_path: Path) -> None:
     assert errors["n"] == 2
     assert calls["n"] == 2
     assert reply.action == "write"
+
+
+def test_split_mismatch_rejects_renumbered_episode() -> None:
+    """The episode number has to match, including 1 and \"01\"."""
+    item = {
+        "index": 2,
+        "episode": 1,
+        "title": "Pilot",
+        "parts": [{"episode": 1, "title": "Pilot"}],
+    }
+    renamed = {"episode": "09", "title": "Pilot"}
+    assert map_tools._split_mismatch(renamed, item) == "title 2 is episode 01, not 09."
+    assert map_tools._split_mismatch({"episode": "01", "title": "Pilot"}, item) is None
+    assert map_tools._split_mismatch({"episode": 1, "title": "Pilot"}, item) is None
+    split_item = {
+        "index": 0,
+        "parts": [
+            {"episode": 1, "title": "Pilot"},
+            {"episode": 2, "title": "The Same Old Story"},
+        ],
+        "cuts": [100.0],
+    }
+    split_track = {
+        "split": {
+            "cuts": [100],
+            "outputs": [
+                {"episode": "09", "title": "Pilot"},
+                {"episode": "02", "title": "The Same Old Story"},
+            ],
+        }
+    }
+    assert map_tools._split_mismatch(split_track, split_item) == (
+        "title 0 is episode 01, not 09."
+    )
+
+
+def test_assignment_error_skips_enforcement_when_runtime_missing() -> None:
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2600},
+            {"index": 1, "duration_sec": 2610},
+            {"index": 2, "duration_sec": 2590},
+        ]
+    }
+    episodes = [(1, "One", 60), (2, "Two", None), (3, "Three", 60)]
+    manifest = {
+        "tracks": [
+            {"makemkv_title": 0, "episode": "01", "title": "One"},
+            {"makemkv_title": 1, "episode": "02", "title": "Two"},
+            {"makemkv_title": 2, "episode": "03", "title": "Three"},
+        ]
+    }
+    assert map_tools._assignment_error(manifest, scan, episodes) is None

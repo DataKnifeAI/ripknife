@@ -18,6 +18,7 @@ from ripknife.llm import MAP_ACTIONS, MapReply
 
 ManifestValidator = Callable[[dict[str, Any]], None]
 PriorManifestLoader = Callable[[str], list[tuple[str, str]]]
+UsedEpisodeTitles = Callable[[str], set[str]]
 
 MAP_TOOL_MAX_ROUNDS = 8
 
@@ -194,6 +195,7 @@ class MapToolSession:
     meta_json: Path
     validate_manifest: ManifestValidator | None = None
     load_priors: PriorManifestLoader | None = None
+    used_episode_titles: UsedEpisodeTitles | None = None
     env: Mapping[str, str] | None = None
     _ctx: media_match.MediaMatchContext | None = field(default=None, init=False, repr=False)
 
@@ -206,6 +208,25 @@ class MapToolSession:
 
     def seed_context(self, ctx: media_match.MediaMatchContext) -> None:
         self._ctx = ctx
+
+    def _unused_episodes(self, episodes: list[tuple]) -> list[tuple]:
+        """Drop catalog titles already ripped on an earlier disc of this season."""
+        if self.used_episode_titles is None:
+            return list(episodes)
+        used = {
+            title.strip().casefold()
+            for title in self.used_episode_titles(self.disc_id)
+            if isinstance(title, str) and title.strip()
+        }
+        if not used:
+            return list(episodes)
+        kept: list[tuple] = []
+        for episode in episodes:
+            _number, name, _runtime = tvmaze.episode_fields(episode)
+            if name.strip().casefold() in used:
+                continue
+            kept.append(episode)
+        return kept
 
     def run(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
         if name == TOOL_CLASSIFY:
@@ -303,35 +324,51 @@ class MapToolSession:
                 or 1
             )
         episodes = tvmaze.fetch_season_episode_names(query, season)
-        ctx.tv_episodes = episodes
+        unused = self._unused_episodes(episodes)
+        ctx.tv_episodes = unused
         ctx.season = season
         listed = []
-        for episode in episodes:
+        for episode in unused:
             number, name, runtime_min = tvmaze.episode_fields(episode)
             row = {"number": number, "name": name}
             if runtime_min is not None:
                 row["runtime_min"] = runtime_min
             listed.append(row)
         scan = media_match.load_scan_dict(self.scan_json)
-        assignment = media_match.episode_title_assignment(scan, episodes)
+        assignment = media_match.episode_title_assignment(scan, unused)
         if not episodes:
             instruction = (
                 "Use these episode names. Continue numbering across discs. "
                 "If empty, submit_map action=stop — do not invent Episode N."
             )
-        elif assignment:
-            lines = [
-                (
-                    f"title {item['index']} = episode {item['episode']:02d} "
-                    f"{item['title']}"
-                )
-                for item in assignment
-            ]
+        elif not unused:
             instruction = (
-                "Map only these whole titles, one track each, in episode order. "
-                "Skip the play-all and every unmatched title. Do not use "
-                "extract_chapter or split; this scan has no chapter list.\n"
-                + "\n".join(lines)
+                "Every catalog title is already on a prior disc of this season. "
+                "submit_map action=stop — do not reuse those titles."
+            )
+        elif assignment:
+            instruction = (
+                "Map only these titles, in episode order. One episode is one "
+                "track. A line that says split at is one track: set split.outputs "
+                "to those episodes in order and split at those seconds. Skip every "
+                "title that is not listed. Do not use extract_chapter.\n"
+                + _assignment_guide(assignment)
+            )
+            if len(unused) < len(episodes):
+                instruction += (
+                    "\nEarlier episode titles from this season are already on "
+                    "prior discs; do not map them again."
+                )
+        elif media_match.catalog_runtimes_incomplete(unused):
+            instruction = (
+                "Some unused episodes have no catalog runtime. Map every one "
+                "of them in order, including those. Do not drop an episode "
+                "because its runtime is missing, and do not stop."
+            )
+        elif _episodes_have_runtimes(unused):
+            instruction = (
+                "No title on this disc fits an unused episode slot. "
+                "submit_map action=stop — do not map extras or the play-all as episodes."
             )
         else:
             instruction = "Wire unused episode titles onto this disc's tracks."
@@ -556,6 +593,18 @@ class MapToolSession:
                     }
                 )
         if action != "write":
+            if action == "stop" and ctx.shape is media_match.DiscShape.TV and ctx.tv_episodes:
+                held = _stop_blocked_by_assignment(self.scan_json, ctx.tv_episodes)
+                if held is not None:
+                    return ToolOutcome(
+                        {
+                            "ok": False,
+                            "error": held,
+                            "instruction": (
+                                "Call submit_map action=write with those tracks only."
+                            ),
+                        }
+                    )
             note = reason if isinstance(reason, str) else None
             payload: dict[str, Any] = {"ok": True, "action": action}
             if note:
@@ -601,6 +650,50 @@ class MapToolSession:
         )
 
 
+def _episodes_have_runtimes(episodes: list[tuple]) -> bool:
+    return any(tvmaze.episode_fields(episode)[2] is not None for episode in episodes)
+
+
+def _assignment_parts(item: dict[str, Any]) -> list[dict[str, Any]]:
+    parts = item.get("parts")
+    if isinstance(parts, list) and parts:
+        return [part for part in parts if isinstance(part, dict)]
+    return [{"episode": item["episode"], "title": item["title"]}]
+
+
+def _assignment_guide(assigned: list[dict[str, Any]]) -> str:
+    lines = []
+    for item in assigned:
+        parts = _assignment_parts(item)
+        if len(parts) == 1:
+            part = parts[0]
+            lines.append(
+                f"title {item['index']} = episode {int(part['episode']):02d} {part['title']}"
+            )
+            continue
+        names = " + ".join(
+            f"episode {int(part['episode']):02d} {part['title']}" for part in parts
+        )
+        cuts = ", ".join(str(int(float(cut))) for cut in item.get("cuts") or [])
+        lines.append(f"title {item['index']} = {names} (split at {cuts}s)")
+    return "Required tracks: " + "; ".join(lines)
+
+
+def _stop_blocked_by_assignment(scan_json: Path, episodes: list[tuple]) -> str | None:
+    """Refuse to stop while a runtime assignment still has episode titles."""
+    try:
+        scan = media_match.load_scan_dict(scan_json)
+    except (OSError, TypeError, ValueError):
+        scan = {}
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    if not assigned:
+        return None
+    return (
+        "assigned episode titles are still unmapped; do not stop. "
+        + _assignment_guide(assigned)
+    )
+
+
 def _assignment_error(
     manifest: dict[str, Any],
     scan: dict[str, Any],
@@ -609,45 +702,140 @@ def _assignment_error(
     """Reject tracks that ignore a runtime assignment or invent chapter splits."""
     assigned = media_match.episode_title_assignment(scan, episodes)
     if not assigned:
+        if media_match.catalog_runtimes_incomplete(episodes):
+            return None
+        if _episodes_have_runtimes(episodes):
+            return (
+                "no title fits an unused episode slot. "
+                "submit_map action=stop — do not map extras or the play-all as episodes."
+            )
         return None
     tracks = manifest.get("tracks")
     if not isinstance(tracks, list):
         return None
     wanted = {int(item["index"]): item for item in assigned}
-    lines = [
-        f"title {item['index']} = episode {int(item['episode']):02d} {item['title']}"
-        for item in assigned
-    ]
-    guide = "Required tracks: " + "; ".join(lines)
-    seen: dict[int, str] = {}
+    guide = _assignment_guide(assigned)
+    seen: set[int] = set()
     for track in tracks:
         if not isinstance(track, dict):
             continue
-        if track.get("extract_chapter") or track.get("split"):
-            return (
-                "do not extract_chapter or split; this scan has no chapter list. "
-                + guide
-            )
+        if track.get("extract_chapter"):
+            return "do not extract_chapter; this scan has no chapter list. " + guide
         raw_idx = track.get("makemkv_title")
         if not isinstance(raw_idx, int) or isinstance(raw_idx, bool):
             continue
-        title = str(track.get("title") or "").strip()
         if raw_idx in seen:
             return f"title {raw_idx} is mapped more than once. " + guide
-        seen[raw_idx] = title
+        seen.add(raw_idx)
         item = wanted.get(raw_idx)
         if item is None:
-            return (
-                f"title {raw_idx} is not an episode on this disc. " + guide
-            )
-        if title.casefold() != str(item["title"]).casefold():
-            return (
-                f"title {raw_idx} is {item['title']}, not {title or '(blank)'}. "
-                + guide
-            )
+            return f"title {raw_idx} is not an episode on this disc. " + guide
+        _stamp_assigned_cuts(track, item)
+        mismatch = _split_mismatch(track, item)
+        if mismatch:
+            return mismatch + " " + guide
     missing = [idx for idx in wanted if idx not in seen]
     if missing:
         return "missing assigned episode titles. " + guide
+    return None
+
+
+def _stamp_assigned_cuts(track: dict[str, Any], item: dict[str, Any]) -> None:
+    """Use the computed boundaries when the episode list is already right.
+
+    The model has to name the episodes. The cut times are measured from the
+    title duration, so a missing or invented cut list is not a different map.
+    """
+    parts = _assignment_parts(item)
+    if len(parts) < 2:
+        return
+    split = track.get("split")
+    if not isinstance(split, dict):
+        return
+    outputs = split.get("outputs")
+    if not isinstance(outputs, list) or len(outputs) != len(parts):
+        return
+    for output, part in zip(outputs, parts, strict=False):
+        if not isinstance(output, dict):
+            return
+        got = str(output.get("title") or "").strip()
+        if got.casefold() != str(part["title"]).casefold():
+            return
+    cuts = item.get("cuts") or []
+    if len(cuts) != len(parts) - 1:
+        return
+    split.pop("at_seconds", None)
+    split["cuts"] = [float(cut) for cut in cuts]
+
+
+def _episode_number(value: object) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+        return number if number >= 1 else None
+    return None
+
+
+def _episode_number_mismatch(got: object, wanted: object, index: object) -> str | None:
+    left = _episode_number(got)
+    right = _episode_number(wanted)
+    if left is not None and right is not None and left == right:
+        return None
+    label = f"{right:02d}" if right is not None else str(wanted)
+    shown = got if got not in (None, "") else "(blank)"
+    return f"title {index} is episode {label}, not {shown}."
+
+
+def _split_mismatch(track: dict[str, Any], item: dict[str, Any]) -> str | None:
+    """Return an error when this track does not carry the assigned episodes."""
+    parts = _assignment_parts(item)
+    index = item["index"]
+    if len(parts) == 1:
+        if track.get("split"):
+            return f"title {index} is one episode; do not split it."
+        title = str(track.get("title") or "").strip()
+        wanted = str(parts[0]["title"])
+        if title.casefold() != wanted.casefold():
+            return f"title {index} is {wanted}, not {title or '(blank)'}."
+        mismatch = _episode_number_mismatch(
+            track.get("episode"), parts[0]["episode"], index
+        )
+        if mismatch:
+            return mismatch
+        return None
+    split = track.get("split")
+    if not isinstance(split, dict):
+        return f"title {index} holds {len(parts)} episodes; split it."
+    outputs = split.get("outputs")
+    if not isinstance(outputs, list) or len(outputs) != len(parts):
+        return f"title {index} must split into {len(parts)} episodes."
+    for output, part in zip(outputs, parts, strict=False):
+        if not isinstance(output, dict):
+            return f"title {index} split output is not an episode."
+        got = str(output.get("title") or "").strip()
+        wanted = str(part["title"])
+        if got.casefold() != wanted.casefold():
+            return f"title {index} split is {wanted}, not {got or '(blank)'}."
+        mismatch = _episode_number_mismatch(output.get("episode"), part["episode"], index)
+        if mismatch:
+            return mismatch
+    cuts = item.get("cuts") or []
+    bounds = split.get("cuts")
+    if not isinstance(bounds, list) or not bounds:
+        at_seconds = split.get("at_seconds")
+        bounds = [at_seconds] if at_seconds is not None else []
+    if len(bounds) != len(cuts):
+        return f"title {index} split cuts do not match the episode boundaries."
+    for got, want in zip(bounds, cuts, strict=False):
+        try:
+            delta = abs(float(got) - float(want))
+        except (TypeError, ValueError):
+            return f"title {index} split cuts must be seconds."
+        if delta > 30:
+            return f"title {index} split is off by more than 30 seconds."
     return None
 
 
