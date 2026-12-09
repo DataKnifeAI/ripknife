@@ -328,6 +328,30 @@ def test_episode_assignment_keeps_order_when_runtimes_match() -> None:
     ]
 
 
+def test_episode_assignment_skips_commentary_only_title() -> None:
+    """A same-length title whose audio is only commentary is not the episode."""
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "duration_sec": 2640,
+                "size_bytes": 100,
+                "audio": [{"name": "Commentary", "language": "eng", "codec": "ac3"}],
+            },
+            {
+                "index": 1,
+                "duration_sec": 2638,
+                "size_bytes": 200,
+                "audio": [{"name": "Surround 5.1", "language": "eng", "codec": "dts"}],
+            },
+        ],
+        "identification": {"feature_duration_sec": 2640},
+    }
+    episodes = [(1, "Pilot", 60), (2, "Next", 60)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [(1, 1)]
+
+
 def test_episode_assignment_keeps_same_length_episodes() -> None:
     """Equal episode titles are not copies of a play-all. Same byte size is."""
     scan = {

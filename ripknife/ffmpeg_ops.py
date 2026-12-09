@@ -57,9 +57,22 @@ def _probe_streams(path: Path) -> list[dict]:
     return json.loads(proc.stdout)["streams"]
 
 
+_COMMENTARY_RE = re.compile(r"commentary", re.IGNORECASE)
+_LOSSLESS_MARKERS = ("truehd", "dts", "flac", "pcm")
+
+
 def _stream_language(stream: dict) -> str:
     tags = stream.get("tags") or {}
     return str(tags.get("language", "")).lower()
+
+
+def _stream_label(stream: dict) -> str:
+    tags = stream.get("tags") or {}
+    return " ".join(str(tags.get(key) or "") for key in ("title", "handler_name"))
+
+
+def _is_commentary(stream: dict) -> bool:
+    return _COMMENTARY_RE.search(_stream_label(stream)) is not None
 
 
 def _pick_default_stream(
@@ -68,19 +81,27 @@ def _pick_default_stream(
     *,
     prefer_lossless: bool = False,
 ) -> int:
-    """Return index into streams list for the preferred default track."""
+    """Return index into streams list for the feature mix, not a commentary."""
     lang = lang.lower()
     matches = [i for i, stream in enumerate(streams) if _stream_language(stream).startswith(lang[:3])]
     if not matches:
         raise RuntimeError(f"No {lang} stream found in {streams[0].get('codec_type', 'unknown')} tracks")
-    if not prefer_lossless or len(matches) == 1:
-        return matches[0]
-    lossless_markers = ("truehd", "dts", "flac", "pcm")
-    for idx in matches:
-        codec = str(streams[idx].get("codec_name", "")).lower()
-        if any(marker in codec for marker in lossless_markers):
-            return idx
-    return matches[0]
+    feature = [idx for idx in matches if not _is_commentary(streams[idx])]
+    pool = feature or matches
+
+    def rank(idx: int) -> tuple[int, int, int]:
+        stream = streams[idx]
+        channels = int(stream.get("channels") or 0)
+        codec = str(stream.get("codec_name", "")).lower()
+        lossless = 1 if prefer_lossless and any(marker in codec for marker in _LOSSLESS_MARKERS) else 0
+        return (channels, lossless, -idx)
+
+    return max(pool, key=rank)
+
+
+def _audio_output_order(audio_streams: list[dict], default_idx: int) -> list[int]:
+    """Feature mix first, then the other audio streams in their original order."""
+    return [default_idx] + [idx for idx in range(len(audio_streams)) if idx != default_idx]
 
 
 def apply_stream_defaults(
@@ -105,12 +126,30 @@ def apply_stream_defaults(
     audio_streams = [s for s in streams if s.get("codec_type") == "audio"]
     subtitle_streams = [s for s in streams if s.get("codec_type") == "subtitle"]
 
-    cmd = ["ffmpeg", "-y", "-i", str(src), "-map", "0", "-c", "copy"]
-    if audio_lang:
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(src),
+        "-map",
+        "0:v",
+        "-c",
+        "copy",
+        "-map_metadata",
+        "0",
+        "-map_chapters",
+        "0",
+    ]
+    if audio_lang and audio_streams:
         default_idx = _pick_default_stream(audio_streams, audio_lang, prefer_lossless=True)
-        for rel_idx in range(len(audio_streams)):
-            flag = "default" if rel_idx == default_idx else "0"
-            cmd.extend([f"-disposition:a:{rel_idx}", flag])
+        order = _audio_output_order(audio_streams, default_idx)
+        for rel_idx in order:
+            cmd.extend(["-map", f"0:a:{rel_idx}"])
+        for out_idx in range(len(order)):
+            flag = "default" if out_idx == 0 else "0"
+            cmd.extend([f"-disposition:a:{out_idx}", flag])
+    else:
+        cmd.extend(["-map", "0:a?"])
     if subtitle_lang:
         default_idx = _pick_default_stream(subtitle_streams, subtitle_lang)
         for rel_idx in range(len(subtitle_streams)):
@@ -120,6 +159,9 @@ def apply_stream_defaults(
         # Omitting subtitle_default while remuxing → disable subtitle default flag
         for rel_idx in range(len(subtitle_streams)):
             cmd.extend([f"-disposition:s:{rel_idx}", "0"])
+    if subtitle_streams:
+        cmd.extend(["-map", "0:s"])
+    cmd.extend(["-map", "0:d?"])
     cmd.append(str(dest))
     log_debug("$ %s", " ".join(cmd))
     if dry_run:

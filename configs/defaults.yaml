@@ -86,11 +86,14 @@ retry:
 #   subtitle_default: eng
 #
 # stream_defaults guidance:
+#   - audio_default is the feature mix. Commentary is kept, never the default.
 #   - Japanese anime: jpn audio + eng subs
-#   - English cartoons / live-action shows: eng audio, omit subtitle_default
+#   - English cartoons / live-action shows / English movies: eng audio, omit subtitle_default
+#   - Foreign-language film: original-language audio + eng subs
 #   - Any cartoon or animation → Anime/<Show> (never Shows)
 #   - Shows: live-action TV only → Shows/<Show>
 #   - keep_all_tracks: true selects all audio/subs during the rip
+#   - A title whose audio names are only commentary is the commentary version. Map the feature mix.
 
 # =============================================================================
 # Movie overrides (kind: movie) — one manifest per disc

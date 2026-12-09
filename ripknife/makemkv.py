@@ -37,6 +37,7 @@ logger = logging.getLogger("ripknife")
 _SELECTION_KEY = "app_DefaultSelectionString"
 
 _TINFO_RE = re.compile(r'^TINFO:(\d+),(\d+),0,"([^"]+)"')
+_SINFO_RE = re.compile(r'^SINFO:(\d+),(\d+),(\d+),\d+,"([^"]*)"')
 _CINFO_DISC_RE = re.compile(r'^CINFO:2,0,"([^"]+)"')
 _DRV_RE = re.compile(r'^DRV:\d+,.*?"([^"]+)","([^"]+)","([^"]+)"')
 _TCOUNT_RE = re.compile(r"^TCOUNT:(\d+)")
@@ -73,12 +74,20 @@ _TINFO_FIELD_HANDLERS: dict[int, Callable[[TitleInfo, str], None]] = {
 
 
 @dataclass
+class AudioInfo:
+    name: str = ""
+    language: str = ""
+    codec: str = ""
+
+
+@dataclass
 class TitleInfo:
     index: int
     duration: str = ""
     duration_sec: int = 0
     size_bytes: int = 0
     name: str = ""
+    audio: list[AudioInfo] = field(default_factory=list)
 
 
 @dataclass
@@ -336,8 +345,19 @@ def check_libredrive(device: str, *, timeout_sec: int = 60) -> LibreDriveStatus:
     return parse_libredrive_output(raw, device=target)
 
 
+def _audio_from_sinfo(attrs: dict[int, str]) -> AudioInfo | None:
+    if "audio" not in attrs.get(1, "").casefold():
+        return None
+    return AudioInfo(
+        name=attrs.get(6) or attrs.get(2) or "",
+        language=attrs.get(3, ""),
+        codec=attrs.get(7, ""),
+    )
+
+
 def parse_scan_output(raw: str) -> ScanResult:
     result = ScanResult(raw=raw)
+    streams: dict[tuple[int, int], dict[int, str]] = {}
     for line in raw.splitlines():
         if m := _CINFO_DISC_RE.match(line):
             result.disc_name = m.group(1)
@@ -348,10 +368,20 @@ def parse_scan_output(raw: str) -> ScanResult:
                 info = result.titles.setdefault(idx, TitleInfo(index=idx))
                 handler(info, m.group(3))
             continue
+        if m := _SINFO_RE.match(line):
+            key = (int(m.group(1)), int(m.group(2)))
+            streams.setdefault(key, {})[int(m.group(3))] = m.group(4)
+            continue
         for needle, message in _SCAN_LINE_WARNINGS:
             if needle in line:
                 result.warnings.append(message)
                 break
+    for (title_idx, _stream_idx), attrs in sorted(streams.items()):
+        audio = _audio_from_sinfo(attrs)
+        if audio is None:
+            continue
+        info = result.titles.setdefault(title_idx, TitleInfo(index=title_idx))
+        info.audio.append(audio)
     return result
 
 
@@ -773,6 +803,20 @@ def scan_to_json(scan: ScanResult) -> dict:
                 "duration": t.duration,
                 "duration_sec": t.duration_sec,
                 "size_bytes": t.size_bytes,
+                **(
+                    {
+                        "audio": [
+                            {
+                                "name": audio.name,
+                                "language": audio.language,
+                                "codec": audio.codec,
+                            }
+                            for audio in t.audio
+                        ]
+                    }
+                    if t.audio
+                    else {}
+                ),
             }
             for t in sorted(scan.titles.values(), key=lambda x: x.index)
         ],

@@ -67,7 +67,7 @@ Strip colons from titles and filenames.
 
 Library routing for that manifest is in [library.md](library.md).
 
-`stream_defaults`: Japanese anime uses `audio_default: jpn` and `subtitle_default: eng`. English-language cartoons and live-action use `audio_default: eng` and omit `subtitle_default`. `keep_all_tracks: true` keeps every audio and subtitle track. Do not omit `stream_defaults` on movies.
+`stream_defaults`: Japanese anime uses `audio_default: jpn` and `subtitle_default: eng`. English-language cartoons and live-action use `audio_default: eng` and omit `subtitle_default`. A foreign-language film uses the original language for `audio_default` and `subtitle_default: eng` when English subtitles should be on. `audio_default` is the feature mix. Commentary stays in the file when `keep_all_tracks: true` and is not the default. A title whose audio names are only commentary is the commentary version; map the title that carries the feature mix. Do not omit `stream_defaults` on movies.
 
 Theatrical shorts (about 6–8 minutes) need `meta.min_episode_sec: 360`. The default 480 rejects them. Use a unique show name plus `plex.local: true` so the library does not bind a catalog series with a different order. Season N is the collection volume. Episode numbers continue across discs of that volume. Quote titles that contain a comma.
 

@@ -143,11 +143,12 @@ Manifest requirements:
 - `title_selection.mode: fixed` sets `title_selection.title` to the scan index of the feature.
 - A tv_disc sets meta.show and meta.season. Each tracks[] entry is { slot, makemkv_title, episode, title }. episode is a zero-padded string (`"01"`, `"02"`). slot starts at 1.
 - Each tracks[].makemkv_title must exist in scan, meet minlength, and match expected duration (~7 min theatrical shorts, ~11 min TV cartoons, ~47 min drama, ~23 min anime)
-- Always set stream_defaults (required for correct player audio/subs):
+- Always set stream_defaults (required for correct player audio/subs). audio_default is the feature mix in that language. A commentary, isolated score, or descriptive track is never the default. keep_all_tracks still keeps those tracks in the file.
   - English-language movies / live-action TV / English cartoons: keep_all_tracks true, audio_default eng, omit subtitle_default
   - Japanese anime: keep_all_tracks true, audio_default jpn, subtitle_default eng
   - Foreign-language film: audio_default = original language; add subtitle_default eng when English subs should default on
   - Do NOT omit stream_defaults on movies — discs often mark non-English audio as default
+  - A scan title whose audio names are only commentary is the commentary version of that program. Skip it and map the title that carries the feature mix, even when the durations match.
 - Match existing manifest style (stream_defaults, nas, post blocks)
 - **Size floors (`title_selection.min_size_bytes`, `validation.min_size_bytes`):**
   - Defaults are 1 GiB — enough to catch empty rips, not reject real DVDs (~2–5 GB).

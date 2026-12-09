@@ -313,6 +313,19 @@ def _duration_fits_slot(duration_sec: int, runtime_min: int) -> bool:
     return floor <= duration_sec <= ceiling
 
 
+def _commentary_only_title(row: dict[str, Any]) -> bool:
+    """True when every audio stream on this title is a commentary."""
+    audio = row.get("audio")
+    if not isinstance(audio, list) or not audio:
+        return False
+    names = [
+        str(item.get("name") or "")
+        for item in audio
+        if isinstance(item, dict)
+    ]
+    return bool(names) and all("commentary" in name.casefold() for name in names)
+
+
 def _typical_program_sec(runtime_min: int) -> int:
     """Disc program is shorter than the broadcast slot.
 
@@ -408,6 +421,8 @@ def episode_title_assignment(
         except (TypeError, ValueError):
             continue
         if dur < _MIN_EPISODE_SEC:
+            continue
+        if _commentary_only_title(row):
             continue
         measured.append((idx, dur, size))
     if not measured:

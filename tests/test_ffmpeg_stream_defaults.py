@@ -20,6 +20,48 @@ def test_pick_default_stream_prefers_first_lang_match() -> None:
     assert _pick_default_stream(streams, "eng") == 1
 
 
+def test_pick_default_stream_skips_commentary() -> None:
+    streams = [
+        {
+            "codec_type": "audio",
+            "codec_name": "truehd",
+            "channels": 6,
+            "tags": {"language": "eng", "title": "Director Commentary"},
+        },
+        {
+            "codec_type": "audio",
+            "codec_name": "ac3",
+            "channels": 6,
+            "tags": {"language": "eng", "title": "Surround 5.1"},
+        },
+    ]
+    assert _pick_default_stream(streams, "eng", prefer_lossless=True) == 1
+
+
+def test_pick_default_stream_prefers_more_channels_over_stereo_lossless() -> None:
+    streams = [
+        {
+            "codec_type": "audio",
+            "codec_name": "dts",
+            "channels": 2,
+            "tags": {"language": "eng", "title": "Stereo"},
+        },
+        {
+            "codec_type": "audio",
+            "codec_name": "ac3",
+            "channels": 6,
+            "tags": {"language": "eng", "title": "Surround 5.1"},
+        },
+    ]
+    assert _pick_default_stream(streams, "eng", prefer_lossless=True) == 1
+
+
+def test_audio_output_order_puts_feature_first() -> None:
+    from ripknife.ffmpeg_ops import _audio_output_order
+
+    assert _audio_output_order([{}, {}, {}], 2) == [2, 0, 1]
+
+
 def test_pick_default_stream_prefers_lossless_when_requested() -> None:
     streams = [
         {"codec_type": "audio", "codec_name": "ac3", "tags": {"language": "eng"}},
