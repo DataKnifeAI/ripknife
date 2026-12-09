@@ -814,9 +814,10 @@ def _episode_number(raw: object) -> int | None:
 
 
 def _library_episode_is_short(data: dict, episode: object, title: str) -> bool:
-    """True when the copied file is an extra wearing an episode name.
+    """True when this episode name should not block a later disc.
 
-    A missing file is not short: the episode may already have been moved.
+    A short extra stops the walk. A missing file does too: the episode was
+    removed from the season folder and has to be ripped again.
     """
     meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
     nas = data.get("nas") if isinstance(data.get("nas"), dict) else {}
@@ -842,7 +843,7 @@ def _library_episode_is_short(data: dict, episode: object, title: str) -> bool:
     except OSError:
         return False
     if size is None:
-        return False
+        return True
     return size < 1_000_000_000
 
 
