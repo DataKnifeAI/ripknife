@@ -242,6 +242,82 @@ def test_episode_assignment_keeps_longest_episode_when_runtimes_differ() -> None
     ]
 
 
+def test_episode_assignment_keeps_hour_episodes_off_the_finale() -> None:
+    """A 58-minute title is not the 90-minute finale, and a 68-minute title is the pilot."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 340},
+            {"index": 1, "duration_sec": 4086},
+            {"index": 2, "duration_sec": 3515},
+            {"index": 3, "duration_sec": 3508},
+        ],
+        "identification": {"feature_duration_sec": 4086},
+    }
+    episodes = [
+        (1, "The Original", 68),
+        (2, "Chestnut", 60),
+        (3, "The Stray", 60),
+        (10, "The Bicameral Mind", 90),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"], item["title"]) for item in assigned] == [
+        (1, 1, "The Original"),
+        (2, 2, "Chestnut"),
+        (3, 3, "The Stray"),
+    ]
+
+
+def test_episode_assignment_puts_the_finale_on_its_own_disc() -> None:
+    """Disc 3 is episodes 8-10 even when episode 4 is still missing."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 340},
+            {"index": 1, "duration_sec": 3457},
+            {"index": 2, "duration_sec": 3508},
+            {"index": 3, "duration_sec": 5401},
+            {"index": 5, "duration_sec": 1756},
+        ],
+        "identification": {"feature_duration_sec": 5401},
+    }
+    episodes = [
+        (4, "Dissonance Theory", 60),
+        (5, "Contrapasso", 60),
+        (6, "The Adversary", 60),
+        (7, "Trompe L'Oeil", 60),
+        (8, "Trace Decay", 60),
+        (9, "The Well-Tempered Clavier", 60),
+        (10, "The Bicameral Mind", 90),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"], item["title"]) for item in assigned] == [
+        (1, 8, "Trace Decay"),
+        (2, 9, "The Well-Tempered Clavier"),
+        (3, 10, "The Bicameral Mind"),
+    ]
+
+
+def test_episode_assignment_continues_hour_episodes_in_disc_order() -> None:
+    """Four similar titles stay in playlist order on the next 60-minute episodes."""
+    scan = {
+        "titles": [
+            {"index": 1, "duration_sec": 3514},
+            {"index": 2, "duration_sec": 3393},
+            {"index": 3, "duration_sec": 3434},
+            {"index": 4, "duration_sec": 3390},
+        ],
+        "identification": {"feature_duration_sec": 3514},
+    }
+    episodes = [(number, f"Episode {number}", 60) for number in range(4, 11)]
+    episodes[-1] = (10, "The Bicameral Mind", 90)
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (1, 4),
+        (2, 5),
+        (3, 6),
+        (4, 7),
+    ]
+
+
 def test_episode_assignment_skips_enforcement_when_runtime_missing() -> None:
     """A missing runtime must not move the next title onto that number."""
     scan = {
