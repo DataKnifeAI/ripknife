@@ -318,6 +318,89 @@ def test_episode_assignment_continues_hour_episodes_in_disc_order() -> None:
     ]
 
 
+def test_episode_assignment_keeps_disc_order_when_catalog_is_a_few_minutes_off() -> None:
+    """A 50-minute file stays on its 55-minute episode, not the 51-minute slot later."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 3252},
+            {"index": 2, "duration_sec": 2999},
+            {"index": 3, "duration_sec": 3301},
+        ],
+        "identification": {"feature_duration_sec": 3301},
+    }
+    episodes = [
+        (1, "The Auguries", 55),
+        (2, "Well Enough Alone", 55),
+        (3, "Années Folles", 55),
+        (4, "Generation Loss", 51),
+        (5, "Zhuangzi", 60),
+        (6, "Fidelity", 60),
+        (7, "Metanoia", 60),
+        (8, "Que Será, Será", 60),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"], item["title"]) for item in assigned] == [
+        (0, 1, "The Auguries"),
+        (2, 2, "Well Enough Alone"),
+        (3, 3, "Années Folles"),
+    ]
+
+
+def test_episode_assignment_skips_episodes_whose_file_is_a_different_length() -> None:
+    """Disc 3 is episodes 7-8 when 4 is missing and 5-6 are already the other titles."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 3161},
+            {"index": 2, "duration_sec": 3528},
+        ],
+        "identification": {"feature_duration_sec": 3528},
+    }
+    episodes = [
+        (4, "Generation Loss", 51),
+        (5, "Zhuangzi", 60),
+        (6, "Fidelity", 60),
+        (7, "Metanoia", 60),
+        (8, "Que Será, Será", 60),
+    ]
+    assigned = media_match.episode_title_assignment(
+        scan,
+        episodes,
+        present={5: 3535, 6: 3474},
+    )
+    assert [(item["index"], item["episode"], item["title"]) for item in assigned] == [
+        (0, 7, "Metanoia"),
+        (2, 8, "Que Será, Será"),
+    ]
+
+
+def test_episode_assignment_leaves_a_long_pilot_for_its_own_title() -> None:
+    """Four hour-long titles do not occupy a 68-minute premiere."""
+    scan = {
+        "titles": [
+            {"index": 1, "duration_sec": 3514},
+            {"index": 2, "duration_sec": 3393},
+            {"index": 3, "duration_sec": 3434},
+            {"index": 4, "duration_sec": 3390},
+        ],
+        "identification": {"feature_duration_sec": 3514},
+    }
+    episodes = [
+        (1, "The Original", 68),
+        (2, "Chestnut", 60),
+        (3, "The Stray", 60),
+        (4, "Dissonance Theory", 60),
+        (5, "Contrapasso", 60),
+        (10, "The Bicameral Mind", 90),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (1, 2),
+        (2, 3),
+        (3, 4),
+        (4, 5),
+    ]
+
+
 def test_episode_assignment_skips_enforcement_when_runtime_missing() -> None:
     """A missing runtime must not move the next title onto that number."""
     scan = {

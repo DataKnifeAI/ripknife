@@ -104,6 +104,9 @@ class MediaMatchContext:
     episode_cluster: tuple[int, ...] = ()
     season: int | None = None
     tv_episodes: list[tuple[int, str]] = field(default_factory=list)
+    # Episode number → seconds already in the season folder. A new title is
+    # not that episode when the file duration disagrees.
+    library_episode_sec: dict[int, int] = field(default_factory=dict)
     movie_hint: MovieMatchHint | None = None
     notes: list[str] = field(default_factory=list)
     fail_closed: bool = False
@@ -331,6 +334,11 @@ _SLOT_CEILING_SLACK_SEC = 600
 # catalog length or the commercial cut. Twelve minutes keeps a 57-minute
 # HBO episode on a 60-minute slot and rejects a 29-minute extra.
 _MATCH_SLACK_SEC = 12 * 60
+# Disc order stands when a later slot is only a few minutes closer. A
+# 58-minute episode is still not a 68-minute pilot.
+_EARLY_MARGIN_SEC = 6 * 60
+# A library file and the title it came from agree to about a second.
+_PRESENT_MATCH_SEC = 3
 
 
 def _duration_fits_slot(duration_sec: int, runtime_min: int) -> bool:
@@ -577,15 +585,16 @@ def catalog_runtimes_incomplete(episodes: list[tuple]) -> bool:
 def episode_title_assignment(
     scan: dict[str, Any],
     episodes: list[tuple],
+    present: dict[int, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Pair episode-length titles with catalog episodes.
 
     TVMaze stores the broadcast slot. Fringe's pilot is 120 there and about
-    82 minutes on the disc, so a title may match either the full slot or the
-    commercial cut. A title takes the episode length it is close to. A
-    90-minute finale does not claim the longest hour-long file on a disc
-    that does not contain it. When every slot is the same, keep disc order
-    and episode order.
+    82 minutes on the disc, so a title that misses the full slot can match
+    the commercial cut. Disc order wins when every title still fits the
+    earliest episode run. A file already in the season blocks a different
+    title from taking that episode. When every slot is the same, keep disc
+    order and episode order.
 
     A combined title wins when it is the only copy of those episodes, or
     when its feature mix is better than the separate titles. Stereo,
@@ -621,10 +630,10 @@ def episode_title_assignment(
     if not measured:
         return []
     ordered_eps = sorted(parsed, key=lambda episode: episode[0])
-    preferred = _play_all_with_better_mix(ordered_eps, kept)
+    preferred = _play_all_with_better_mix(ordered_eps, kept, present)
     if preferred is not None:
         return preferred
-    return _assign_by_runtime(ordered_eps, measured, feat_idx, feature)
+    return _assign_by_runtime(ordered_eps, measured, feat_idx, feature, present)
 
 
 def _titles_inside(
@@ -649,6 +658,7 @@ def _titles_inside(
 def _play_all_with_better_mix(
     episodes: list[tuple[int, str, int]],
     rows: list[dict[str, Any]],
+    present: dict[int, int] | None = None,
 ) -> list[dict[str, Any]] | None:
     """Split a combined title when it holds the feature mix.
 
@@ -688,7 +698,7 @@ def _play_all_with_better_mix(
             )
             for row in leftover
         ]
-        assigned.extend(_assign_by_runtime(tail, measured, None, None))
+        assigned.extend(_assign_by_runtime(tail, measured, None, None, present))
     return assigned
 
 
@@ -697,6 +707,7 @@ def _assign_by_runtime(
     measured: list[tuple[int, int, int]],
     feat_idx: int | None,
     _feature: int | None,
+    present: dict[int, int] | None = None,
 ) -> list[dict[str, Any]]:
     if not measured or not episodes:
         return []
@@ -713,30 +724,75 @@ def _assign_by_runtime(
         for idx, dur, _size in measured
         if play_all is None or (idx != play_all[0] and abs(dur - play_all[1]) > 60)
     ]
-    return _assign_uneven_slots(episodes, singles)
+    return _assign_uneven_slots(episodes, singles, present)
 
 
 def _match_cost(duration_sec: int, runtime_min: int) -> int | None:
-    """Seconds from the nearer of the full slot and the commercial cut.
+    """Seconds from the catalog length.
 
-    ``None`` when the title is too far from both. An HBO episode sits on the
-    catalog length. A network hour sits on the shorter cut.
+    The commercial cut is the fallback for a title that misses the full slot,
+    such as a network hour listed as 60 and stored at about 50. A title that
+    reaches the full slot keeps that distance, so a 50-minute episode is not
+    treated as a perfect 60-minute commercial cut.
     """
-    full = runtime_min * 60
-    commercial = _typical_program_sec(runtime_min)
-    cost = min(abs(duration_sec - full), abs(duration_sec - commercial))
-    if cost > _MATCH_SLACK_SEC:
+    full = abs(duration_sec - runtime_min * 60)
+    if full <= _MATCH_SLACK_SEC:
+        return full
+    commercial = abs(duration_sec - _typical_program_sec(runtime_min))
+    if commercial <= _MATCH_SLACK_SEC:
+        return commercial
+    return None
+
+
+def _best_fit(
+    duration_sec: int, episodes: list[tuple[int, str, int]]
+) -> int | None:
+    costs = [
+        cost
+        for episode in episodes
+        if (cost := _match_cost(duration_sec, int(episode[2]))) is not None
+    ]
+    if not costs:
         return None
-    return cost
+    return min(costs)
+
+
+def _present_matches(duration_sec: int, episode: int, present: dict[int, int]) -> bool:
+    """True when this title can take an episode that already has a file."""
+    have = present.get(episode)
+    if have is None:
+        return True
+    return abs(duration_sec - have) <= _PRESENT_MATCH_SEC
+
+
+def _pairs_keep_disc_order(
+    pairs: list[tuple[tuple[int, int], tuple[int, str, int]]],
+    episodes: list[tuple[int, str, int]],
+    present: dict[int, int],
+) -> bool:
+    """True when each title fits its episode and no other slot is much closer."""
+    for title, episode in pairs:
+        cost = _match_cost(title[1], int(episode[2]))
+        best = _best_fit(title[1], episodes)
+        if (
+            cost is None
+            or best is None
+            or not _present_matches(title[1], int(episode[0]), present)
+            or cost - best > _EARLY_MARGIN_SEC
+        ):
+            return False
+    return True
 
 
 def _window_assignment(
     titles: list[tuple[int, int]],
     window: list[tuple[int, str, int]],
+    present: dict[int, int],
 ) -> tuple[int, int, list[tuple[tuple[int, int], tuple[int, str, int]]]] | None:
     """Best pairing of these titles onto one episode window.
 
-    Disc order wins a cost tie. ``None`` when a title fits no episode there.
+    Disc order wins a cost tie. ``None`` when a title fits no episode there
+    or would replace a library file of a different length.
     """
     ordered = sorted(titles, key=lambda item: item[0])
     count = len(ordered)
@@ -746,8 +802,10 @@ def _window_assignment(
         total = 0
         valid = True
         for slot, title_pos in enumerate(perm):
-            cost = _match_cost(ordered[title_pos][1], int(window[slot][2]))
-            if cost is None:
+            title = ordered[title_pos]
+            episode = window[slot]
+            cost = _match_cost(title[1], int(episode[2]))
+            if cost is None or not _present_matches(title[1], int(episode[0]), present):
                 valid = False
                 break
             total += cost
@@ -757,9 +815,7 @@ def _window_assignment(
         key = (total, disorder)
         if best_key is None or key < best_key:
             best_key = key
-            best_pairs = [
-                (ordered[perm[slot]], window[slot]) for slot in range(count)
-            ]
+            best_pairs = [(ordered[perm[slot]], window[slot]) for slot in range(count)]
     if best_key is None or best_pairs is None:
         return None
     return best_key[0], best_key[1], best_pairs
@@ -768,15 +824,18 @@ def _window_assignment(
 def _assign_uneven_slots(
     episodes: list[tuple[int, str, int]],
     titles: list[tuple[int, int]],
+    present: dict[int, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Pair each title with the episode length it is.
 
-    The run is the contiguous catalog window those lengths fit. Equal fits
-    start at the earliest episode, and titles that share a runtime stay in
-    disc order. A mixed-length play-all stays out.
+    The run is the earliest contiguous catalog window those lengths fit in
+    disc order. A later window wins only when a title misses that run by
+    more than a few minutes, or the file already saved for an episode is a
+    different length. A mixed-length play-all stays out.
     """
     if not titles or not episodes:
         return []
+    saved = present or {}
     usable = [
         item
         for item in titles
@@ -788,24 +847,35 @@ def _assign_uneven_slots(
         return []
     ordered = sorted(episodes, key=lambda episode: episode[0])
     count = len(usable)
-    best_key: tuple[int, int, int] | None = None
-    best_pairs: list[tuple[tuple[int, int], tuple[int, str, int]]] | None = None
+    ordered_titles = sorted(usable, key=lambda item: item[0])
+    fallback_key: tuple[int, int, int] | None = None
+    fallback: list[tuple[tuple[int, int], tuple[int, str, int]]] | None = None
+    chosen: list[tuple[tuple[int, int], tuple[int, str, int]]] | None = None
     for start in range(len(ordered) - count + 1):
         window = ordered[start : start + count]
         if int(window[-1][0]) - int(window[0][0]) != count - 1:
             continue
-        placed = _window_assignment(usable, window)
+        placed = _window_assignment(usable, window, saved)
         if placed is None:
             continue
         cost, disorder, pairs = placed
         key = (cost, int(window[0][0]), disorder)
-        if best_key is None or key < best_key:
-            best_key = key
-            best_pairs = pairs
-    if best_pairs is None:
+        if fallback_key is None or key < fallback_key:
+            fallback_key = key
+            fallback = pairs
+        identity = list(zip(ordered_titles, window))
+        if _pairs_keep_disc_order(identity, ordered, saved):
+            chosen = identity
+            break
+        if _pairs_keep_disc_order(pairs, ordered, saved):
+            chosen = pairs
+            break
+    if chosen is None:
+        chosen = fallback
+    if chosen is None:
         return []
     assigned = [
-        _assignment_row(title[0], title[1], [episode]) for title, episode in best_pairs
+        _assignment_row(title[0], title[1], [episode]) for title, episode in chosen
     ]
     assigned.sort(key=lambda item: int(item["episode"]))
     return assigned

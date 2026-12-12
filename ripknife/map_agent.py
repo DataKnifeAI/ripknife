@@ -847,6 +847,70 @@ def _library_episode_is_short(data: dict, episode: object, title: str) -> bool:
     return size < 1_000_000_000
 
 
+_LIBRARY_EPISODE = re.compile(r" - (\d+)x(\d+) - .+\.mkv\Z", re.IGNORECASE)
+
+
+def _probe_duration_sec(path: Path) -> int | None:
+    try:
+        out = subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+                str(path),
+            ],
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    try:
+        return int(round(float(out.strip())))
+    except ValueError:
+        return None
+
+
+def season_library_folder(disc_id: str, season: int) -> Path | None:
+    """Season directory recorded on a prior manifest of this season."""
+    for path in find_similar_series_manifests(disc_id):
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        if meta.get("season") != season:
+            continue
+        nas = data.get("nas") if isinstance(data.get("nas"), dict) else {}
+        share = nas.get("share")
+        subdir = nas.get("subdir") or f"Season {season}"
+        if isinstance(share, str) and share.strip() and isinstance(subdir, str) and subdir:
+            return Path(share) / subdir
+    return None
+
+
+def season_library_durations(disc_id: str, season: int) -> dict[int, int]:
+    """Episode number → seconds for files already in this season folder."""
+    folder = season_library_folder(disc_id, season)
+    if folder is None or not folder.is_dir():
+        return {}
+    found: dict[int, int] = {}
+    for path in sorted(folder.glob("*.mkv")):
+        match = _LIBRARY_EPISODE.search(path.name)
+        if match is None or int(match.group(1)) != season:
+            continue
+        duration = _probe_duration_sec(path)
+        if duration is None:
+            continue
+        found[int(match.group(2))] = duration
+    return found
+
+
 def _episode_rows_from_yaml(
     path: Path,
 ) -> tuple[list[tuple[int, str, bool]], set[str]]:
