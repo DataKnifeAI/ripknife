@@ -401,6 +401,103 @@ def test_episode_assignment_leaves_a_long_pilot_for_its_own_title() -> None:
     ]
 
 
+def test_episode_assignment_skips_a_short_extra_on_a_full_length_disc() -> None:
+    """A 27-minute bonus is not the next 42-minute episode."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2645},
+            {"index": 1, "duration_sec": 1661},
+            {"index": 2, "duration_sec": 340},
+            {"index": 3, "duration_sec": 2550},
+            {"index": 4, "duration_sec": 2660},
+            {"index": 5, "duration_sec": 2623},
+            {"index": 6, "duration_sec": 2626},
+        ],
+        "identification": {"feature_duration_sec": 2660},
+    }
+    episodes = [
+        (6, "Broken Trust", 44),
+        (7, "Man of Steel", 42),
+        (8, "Holding the Wrench", 44),
+        (9, "Loyal Subjekts", 43),
+        (10, "O Mother, Where Art Thou?", 44),
+        (11, "A Brief Reminiscence In-Between Cataclysmic Events", 42),
+        (12, "Through the Valley of Death", 42),
+        (13, "Fail Safe", 44),
+        (14, "The Eradicator", 40),
+        (15, "Last Sons of Krypton", 45),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (0, 6),
+        (3, 7),
+        (4, 8),
+        (5, 9),
+        (6, 10),
+    ]
+
+
+def test_episode_assignment_keeps_the_finale_with_the_other_episodes() -> None:
+    """A 45-minute finale stays when it is one title among the episode lengths."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2517},
+            {"index": 1, "duration_sec": 340},
+            {"index": 2, "duration_sec": 2548},
+            {"index": 3, "duration_sec": 2668},
+            {"index": 4, "duration_sec": 2407},
+            {"index": 5, "duration_sec": 2725},
+            {"index": 6, "duration_sec": 545},
+            {"index": 7, "duration_sec": 1248},
+        ],
+        "identification": {"feature_duration_sec": 2725},
+    }
+    episodes = [
+        (11, "A Brief Reminiscence In-Between Cataclysmic Events", 42),
+        (12, "Through the Valley of Death", 42),
+        (13, "Fail Safe", 44),
+        (14, "The Eradicator", 40),
+        (15, "Last Sons of Krypton", 45),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (0, 11),
+        (2, 12),
+        (3, 13),
+        (4, 14),
+        (5, 15),
+    ]
+
+
+def test_episode_assignment_keeps_commercial_episodes_beside_one_full_title() -> None:
+    """One full-length pilot does not turn 42-minute episodes into extras."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 5400},
+            {"index": 1, "duration_sec": 2520},
+            {"index": 2, "duration_sec": 2520},
+            {"index": 3, "duration_sec": 2520},
+            {"index": 4, "duration_sec": 2520},
+        ],
+        "identification": {"feature_duration_sec": 5400},
+    }
+    episodes = [
+        (1, "Pilot", 90),
+        (2, "Two", 60),
+        (3, "Three", 60),
+        (4, "Four", 60),
+        (5, "Five", 60),
+    ]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 4),
+        (4, 5),
+    ]
+
+
 def test_episode_assignment_skips_enforcement_when_runtime_missing() -> None:
     """A missing runtime must not move the next title onto that number."""
     scan = {

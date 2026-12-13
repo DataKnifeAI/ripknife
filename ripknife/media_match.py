@@ -711,6 +711,9 @@ def _assign_by_runtime(
 ) -> list[dict[str, Any]]:
     if not measured or not episodes:
         return []
+    measured = _without_short_commercial_outliers(measured, episodes)
+    if not measured:
+        return []
     if len({episode[2] for episode in episodes}) == 1:
         return _assign_even_episodes(episodes, measured)
     play_all: tuple[int, int] | None = None
@@ -727,6 +730,13 @@ def _assign_by_runtime(
     return _assign_uneven_slots(episodes, singles, present)
 
 
+def _fits_full_slot(duration_sec: int, runtime_min: int) -> bool:
+    """True when the title is within slack of the full catalog length."""
+    if runtime_min <= 0:
+        return False
+    return abs(duration_sec - runtime_min * 60) <= _MATCH_SLACK_SEC
+
+
 def _match_cost(duration_sec: int, runtime_min: int) -> int | None:
     """Seconds from the catalog length.
 
@@ -735,13 +745,48 @@ def _match_cost(duration_sec: int, runtime_min: int) -> int | None:
     reaches the full slot keeps that distance, so a 50-minute episode is not
     treated as a perfect 60-minute commercial cut.
     """
-    full = abs(duration_sec - runtime_min * 60)
-    if full <= _MATCH_SLACK_SEC:
-        return full
+    if _fits_full_slot(duration_sec, runtime_min):
+        return abs(duration_sec - runtime_min * 60)
     commercial = abs(duration_sec - _typical_program_sec(runtime_min))
     if commercial <= _MATCH_SLACK_SEC:
         return commercial
     return None
+
+
+def _without_short_commercial_outliers(
+    measured: list[tuple[int, int, int]],
+    episodes: list[tuple[int, str, int]],
+) -> list[tuple[int, int, int]]:
+    """Drop a short extra that only fits a commercial cut.
+
+    A 27-minute bonus is within 12 minutes of the commercial length of a
+    42-minute episode, and that consumed the next episode number. Leave it
+    out when the other titles already sit on the full catalog length. A long
+    pilot that only fits its commercial cut stays, and so does a disc whose
+    episodes are all commercial cuts.
+    """
+    full: list[tuple[int, int, int]] = []
+    commercial: list[tuple[int, int, int]] = []
+    for item in measured:
+        duration = item[1]
+        if any(_fits_full_slot(duration, int(episode[2])) for episode in episodes):
+            full.append(item)
+            continue
+        if any(
+            _match_cost(duration, int(episode[2])) is not None for episode in episodes
+        ):
+            commercial.append(item)
+    if not full or len(full) <= len(commercial):
+        return measured
+    floor = min(item[1] for item in full)
+    drop = {
+        item[0]
+        for item in commercial
+        if floor - item[1] > _MATCH_SLACK_SEC
+    }
+    if not drop:
+        return measured
+    return [item for item in measured if item[0] not in drop]
 
 
 def _best_fit(
