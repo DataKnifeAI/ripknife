@@ -715,6 +715,28 @@ def _assign_by_runtime(
     if not measured:
         return []
     if len({episode[2] for episode in episodes}) == 1:
+        # Equal catalog slots still differ on disc. Files already saved for
+        # earlier episodes push this disc onto the later run. A joined
+        # playlist, or a set of short episodes the catalog calls an hour,
+        # stays on the even split.
+        spans = any(
+            _mixed_span_count(duration, episodes) >= 2
+            for _index, duration, _size in measured
+        )
+        one_slot = all(
+            any(
+                _match_cost(duration, int(episode[2])) is not None
+                for episode in episodes
+            )
+            for _index, duration, _size in measured
+        )
+        if present and one_slot and not spans:
+            unique = _drop_duplicate_sizes(measured)
+            return _assign_uneven_slots(
+                episodes,
+                [(index, duration) for index, duration, _size in unique],
+                present,
+            )
         return _assign_even_episodes(episodes, measured)
     play_all: tuple[int, int] | None = None
     if feat_idx is not None:
@@ -757,36 +779,59 @@ def _without_short_commercial_outliers(
     measured: list[tuple[int, int, int]],
     episodes: list[tuple[int, str, int]],
 ) -> list[tuple[int, int, int]]:
-    """Drop a short extra that only fits a commercial cut.
+    """Drop a short extra beside titles that already fit the episode slots.
 
-    A 27-minute bonus is within 12 minutes of the commercial length of a
-    42-minute episode, and that consumed the next episode number. Leave it
-    out when the other titles already sit on the full catalog length. A long
-    pilot that only fits its commercial cut stays, and so does a disc whose
-    episodes are all commercial cuts.
+    A 20-minute bonus is one third of a 60-minute catalog slot, so the
+    equal-runtime path counted it as an episode. A 27-minute bonus also
+    sits near the commercial length of a 42-minute episode. Leave those
+    out when the other titles already match the catalog. A long pilot
+    stays, and so does a disc of short episodes the catalog calls an hour.
     """
     full: list[tuple[int, int, int]] = []
     commercial: list[tuple[int, int, int]] = []
+    miss: list[tuple[int, int, int]] = []
     for item in measured:
         duration = item[1]
         if any(_fits_full_slot(duration, int(episode[2])) for episode in episodes):
             full.append(item)
-            continue
-        if any(
+        elif any(
             _match_cost(duration, int(episode[2])) is not None for episode in episodes
         ):
             commercial.append(item)
-    if not full or len(full) <= len(commercial):
+        else:
+            miss.append(item)
+    if len(full) >= 2 and len(full) > len(commercial) + len(miss):
+        cluster = full
+    elif len(full) + len(commercial) >= 2 and len(full) + len(commercial) > len(miss):
+        cluster = full + commercial
+    else:
         return measured
-    floor = min(item[1] for item in full)
+    floor = min(item[1] for item in cluster)
+    cluster_ids = {item[0] for item in cluster}
     drop = {
         item[0]
-        for item in commercial
-        if floor - item[1] > _MATCH_SLACK_SEC
+        for item in measured
+        if item[0] not in cluster_ids and floor - item[1] > _MATCH_SLACK_SEC
     }
     if not drop:
         return measured
     return [item for item in measured if item[0] not in drop]
+
+
+def _drop_duplicate_sizes(
+    measured: list[tuple[int, int, int]],
+) -> list[tuple[int, int, int]]:
+    """Keep the first title of a repeated byte size. A later copy is the same file."""
+    seen: set[int] = set()
+    unique: list[tuple[int, int, int]] = []
+    for item in sorted(measured, key=lambda row: row[0]):
+        size = item[2]
+        if size > 0 and size in seen:
+            continue
+        if size > 0:
+            seen.add(size)
+        unique.append(item)
+    return unique
 
 
 def _best_fit(

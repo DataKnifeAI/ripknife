@@ -469,6 +469,47 @@ def test_episode_assignment_keeps_the_finale_with_the_other_episodes() -> None:
     ]
 
 
+def test_episode_assignment_hour_slots_skip_the_short_extra_and_use_saved_files() -> None:
+    """TVMaze's 60-minute slots still leave the 20-minute bonus off the finale."""
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2517, "size_bytes": 1},
+            {"index": 1, "duration_sec": 340, "size_bytes": 2},
+            {"index": 2, "duration_sec": 2548, "size_bytes": 3},
+            {"index": 3, "duration_sec": 2668, "size_bytes": 4},
+            {"index": 4, "duration_sec": 2407, "size_bytes": 5},
+            {"index": 5, "duration_sec": 2725, "size_bytes": 6},
+            {"index": 6, "duration_sec": 545, "size_bytes": 7},
+            {"index": 7, "duration_sec": 1248, "size_bytes": 8},
+        ],
+        "identification": {"feature_duration_sec": 2725},
+    }
+    episodes = [
+        (number, f"Episode {number}", 60) for number in range(6, 16)
+    ]
+    episodes[5] = (11, "A Brief Reminiscence In-Between Cataclysmic Events", 60)
+    episodes[9] = (15, "Last Sons of Krypton", 60)
+    present = {
+        6: 2646,
+        7: 2550,
+        8: 2661,
+        9: 2623,
+        10: 2626,
+        11: 2518,
+        12: 2548,
+        13: 2669,
+        14: 2408,
+    }
+    assigned = media_match.episode_title_assignment(scan, episodes, present)
+    assert [(item["index"], item["episode"]) for item in assigned] == [
+        (0, 11),
+        (2, 12),
+        (3, 13),
+        (4, 14),
+        (5, 15),
+    ]
+
+
 def test_episode_assignment_keeps_commercial_episodes_beside_one_full_title() -> None:
     """One full-length pilot does not turn 42-minute episodes into extras."""
     scan = {
