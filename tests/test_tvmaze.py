@@ -56,6 +56,37 @@ def test_fetch_season_episode_names_uses_search_then_episodes() -> None:
     assert any("/shows/73023/episodes" in url for url in calls)
 
 
+def test_fetch_retries_a_shorter_title_when_the_disc_name_misses() -> None:
+    """``86 EIGHTY-SIX`` is catalogued as ``86``."""
+    calls: list[str] = []
+
+    def open_req(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else req.get_full_url()
+        calls.append(url)
+        if "search/shows" in url and "EIGHTY" in url:
+            body: object = []
+        elif "search/shows" in url:
+            body = [
+                {"score": 0.5, "show": {"id": 9, "name": "Deutschland"}},
+                {"score": 0.8, "show": {"id": 53961, "name": "86"}},
+            ]
+        else:
+            body = [
+                {"season": 1, "number": 1, "name": "Undertaker", "runtime": 30},
+                {"season": 1, "number": 3, "name": "I Don`t Want to Die", "runtime": 30},
+            ]
+        return _Resp(json.dumps(body).encode("utf-8"))
+
+    episodes = tvmaze.fetch_season_episode_names(
+        "86 EIGHTY-SIX", 1, opener=open_req
+    )
+    assert episodes == [
+        (1, "Undertaker", 30),
+        (3, "I Don't Want to Die", 30),
+    ]
+    assert sum("search/shows" in url for url in calls) == 2
+
+
 def test_format_episode_guide_block_lists_titles() -> None:
     block = tvmaze.format_episode_guide_block(
         "DAN DA DAN",

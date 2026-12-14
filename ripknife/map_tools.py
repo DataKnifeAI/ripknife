@@ -335,7 +335,12 @@ class MapToolSession:
                 row["runtime_min"] = runtime_min
             listed.append(row)
         scan = media_match.load_scan_dict(self.scan_json)
-        assignment = media_match.episode_title_assignment(scan, unused)
+        from ripknife.map_agent import season_library_durations
+
+        ctx.library_episode_sec = season_library_durations(self.disc_id, season)
+        assignment = media_match.episode_title_assignment(
+            scan, unused, ctx.library_episode_sec
+        )
         if not episodes:
             instruction = (
                 "Use these episode names. Continue numbering across discs. "
@@ -594,7 +599,9 @@ class MapToolSession:
                 )
         if action != "write":
             if action == "stop" and ctx.shape is media_match.DiscShape.TV and ctx.tv_episodes:
-                held = _stop_blocked_by_assignment(self.scan_json, ctx.tv_episodes)
+                held = _stop_blocked_by_assignment(
+                    self.scan_json, ctx.tv_episodes, ctx.library_episode_sec
+                )
                 if held is not None:
                     return ToolOutcome(
                         {
@@ -621,7 +628,9 @@ class MapToolSession:
                 scan = media_match.load_scan_dict(self.scan_json)
             except (OSError, TypeError, ValueError):
                 scan = {}
-            assign_err = _assignment_error(manifest, scan, ctx.tv_episodes)
+            assign_err = _assignment_error(
+                manifest, scan, ctx.tv_episodes, ctx.library_episode_sec
+            )
             if assign_err:
                 return ToolOutcome(
                     {
@@ -679,13 +688,17 @@ def _assignment_guide(assigned: list[dict[str, Any]]) -> str:
     return "Required tracks: " + "; ".join(lines)
 
 
-def _stop_blocked_by_assignment(scan_json: Path, episodes: list[tuple]) -> str | None:
+def _stop_blocked_by_assignment(
+    scan_json: Path,
+    episodes: list[tuple],
+    present: dict[int, int] | None = None,
+) -> str | None:
     """Refuse to stop while a runtime assignment still has episode titles."""
     try:
         scan = media_match.load_scan_dict(scan_json)
     except (OSError, TypeError, ValueError):
         scan = {}
-    assigned = media_match.episode_title_assignment(scan, episodes)
+    assigned = media_match.episode_title_assignment(scan, episodes, present)
     if not assigned:
         return None
     return (
@@ -698,9 +711,10 @@ def _assignment_error(
     manifest: dict[str, Any],
     scan: dict[str, Any],
     episodes: list[tuple],
+    present: dict[int, int] | None = None,
 ) -> str | None:
     """Reject tracks that ignore a runtime assignment or invent chapter splits."""
-    assigned = media_match.episode_title_assignment(scan, episodes)
+    assigned = media_match.episode_title_assignment(scan, episodes, present)
     if not assigned:
         if media_match.catalog_runtimes_incomplete(episodes):
             return None
