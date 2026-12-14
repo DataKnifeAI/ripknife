@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -804,19 +805,24 @@ def test_prior_titles_stay_inside_the_current_season(
 def test_prior_titles_stop_at_a_gap_or_short_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A missing number or a short extra drops every later episode name."""
+    """A missing file or a short extra drops that episode and every later name."""
     _patch_map_paths(monkeypatch, tmp_path)
     done = tmp_path / "staging" / "done"
     done.mkdir(parents=True)
     share = tmp_path / "library"
-    extra = share / "Season 1" / "Show - 1x09 - Extra.mkv"
-    extra.parent.mkdir(parents=True)
-    extra.write_bytes(b"x" * 100)
+    season = share / "Season 1"
+    season.mkdir(parents=True)
+    for name in ("Show - 1x01 - Pilot.mkv", "Show - 1x02 - Next.mkv"):
+        path = season / name
+        path.write_bytes(b"")
+        os.truncate(path, 1_000_000_000)
+    (season / "Show - 1x09 - Extra.mkv").write_bytes(b"x" * 100)
     (done / "cr-gap-show-s1-d1.yaml").write_text(
         "kind: tv_disc\n"
         "meta:\n  show: Show\n  season: 1\n"
         "nas:\n  share: " + str(share) + "\n  subdir: Season 1\n"
-        "tracks:\n- episode: '01'\n  title: Pilot\n- episode: '02'\n  title: Next\n",
+        "tracks:\n- episode: '01'\n  title: Pilot\n- episode: '02'\n  title: Next\n"
+        "- episode: '03'\n  title: Gone\n",
         encoding="utf-8",
     )
     (done / "cr-gap-show-s1-d2.yaml").write_text(

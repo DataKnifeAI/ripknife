@@ -75,6 +75,7 @@ def fetch_season_episode_names(
             continue
         if not isinstance(name, str) or not name.strip():
             continue
+        name = name.strip().replace("`", "'")
         runtime = row.get("runtime")
         runtime_min = (
             runtime
@@ -118,19 +119,69 @@ def format_episode_guide_block(
     return "".join(lines)
 
 
-def _search_show_id(query: str, *, open_fn: Opener, timeout: float) -> int | None:
-    url = TVMAZE_SEARCH_URL + "?" + urllib.parse.urlencode({"q": query})
-    payload = _get_json(url, open_fn=open_fn, timeout=timeout)
-    if not isinstance(payload, list) or not payload:
+def _query_prefixes(query: str) -> list[str]:
+    """Full title, then shorter leading pieces when that search has no hits.
+
+    ``86 EIGHTY-SIX`` is catalogued as ``86``. A one-word stopword is not a
+    useful retry.
+    """
+    words = query.split()
+    prefixes = [query]
+    for end in range(len(words) - 1, 0, -1):
+        shorter = " ".join(words[:end])
+        if len(shorter) < 2 or shorter.casefold() in {"the", "a", "an"}:
+            continue
+        prefixes.append(shorter)
+    return prefixes
+
+
+def _folded_title(text: str) -> str:
+    return " ".join(text.casefold().replace("-", " ").split())
+
+
+def _show_name_fits(name: str, query: str) -> bool:
+    """True when a shorter search still landed on this title."""
+    folded_name = _folded_title(name)
+    folded_query = _folded_title(query)
+    if not folded_name:
+        return False
+    if folded_query == folded_name or folded_query.startswith(folded_name + " "):
+        return True
+    return folded_name in folded_query.split()
+
+
+def _show_id_from_hit(item: object) -> int | None:
+    if not isinstance(item, dict):
         return None
-    best = payload[0]
-    if not isinstance(best, dict):
-        return None
-    show = best.get("show")
+    show = item.get("show")
     if not isinstance(show, dict):
         return None
     show_id = show.get("id")
-    return show_id if isinstance(show_id, int) and not isinstance(show_id, bool) else None
+    if not isinstance(show_id, int) or isinstance(show_id, bool):
+        return None
+    return show_id
+
+
+def _search_show_id(query: str, *, open_fn: Opener, timeout: float) -> int | None:
+    query = " ".join(query.split())
+    if not query:
+        return None
+    for index, candidate in enumerate(_query_prefixes(query)):
+        url = TVMAZE_SEARCH_URL + "?" + urllib.parse.urlencode({"q": candidate})
+        payload = _get_json(url, open_fn=open_fn, timeout=timeout)
+        if not isinstance(payload, list) or not payload:
+            continue
+        for item in payload:
+            show_id = _show_id_from_hit(item)
+            if show_id is None:
+                continue
+            if index == 0:
+                return show_id
+            show = item.get("show") if isinstance(item, dict) else None
+            name = show.get("name") if isinstance(show, dict) else None
+            if isinstance(name, str) and _show_name_fits(name, query):
+                return show_id
+    return None
 
 
 def _list_episodes(show_id: int, *, open_fn: Opener, timeout: float) -> list[Any]:
