@@ -549,7 +549,7 @@ def test_skip_of_surround_cluster_title_is_still_missing() -> None:
                 "name": "ep",
                 "duration": "0:23:42",
                 "duration_sec": 1422,
-                "size_bytes": 1,
+                "size_bytes": (index + 1) * 1_000_000,
                 "audio": surround,
             }
             for index in range(5)
@@ -573,3 +573,69 @@ def test_skip_of_surround_cluster_title_is_still_missing() -> None:
         }
     )
     assert dominant_episode_titles_missing(manifest, scan) == [4]
+
+
+def test_skip_of_equal_rank_same_size_duplicate_is_not_missing() -> None:
+    """Two 5.1 playlists of the same cut: mapping one and skipping the copy is valid."""
+    from ripknife.title_verify import dominant_episode_titles_missing
+
+    surround = [
+        {
+            "name": "DD",
+            "language": "eng",
+            "codec": "Dolby Digital",
+            "channels": 6,
+            "bitrate_kbps": 640,
+        }
+    ]
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "name": "ep",
+                "duration": "0:43:57",
+                "duration_sec": 2637,
+                "size_bytes": 6753521664,
+                "audio": surround,
+            },
+            {
+                "index": 1,
+                "name": "ep",
+                "duration": "0:43:57",
+                "duration_sec": 2637,
+                "size_bytes": 6753521664,
+                "audio": surround,
+            },
+            {
+                "index": 2,
+                "name": "ep",
+                "duration": "0:43:56",
+                "duration_sec": 2636,
+                "size_bytes": 6505777152,
+                "audio": surround,
+            },
+        ]
+    }
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "show-s1-d1", "show": "Show", "season": 1},
+            "output": {"season_dir": "Show/Season 1"},
+            "tracks": [
+                {
+                    "slot": 1,
+                    "makemkv_title": 0,
+                    "episode": "01",
+                    "title": "First",
+                },
+                {
+                    "slot": 2,
+                    "makemkv_title": 2,
+                    "episode": "02",
+                    "title": "Second",
+                },
+            ],
+            "skips": [{"makemkv_title": 1, "reason": "duplicate playlist"}],
+        }
+    )
+    assert dominant_episode_titles_missing(manifest, scan) == []

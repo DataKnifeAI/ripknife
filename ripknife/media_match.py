@@ -411,7 +411,10 @@ def _feature_audio_rank(row: dict[str, Any]) -> tuple[int, int, int] | None:
 
 
 def _non_feature_title(row: dict[str, Any]) -> bool:
-    """True when every audio stream is commentary, documentary, or similar."""
+    """True when the playlist or every audio stream is commentary/documentary."""
+    title = str(row.get("name") or "")
+    if title and _is_non_feature_name(title):
+        return True
     audio = row.get("audio")
     if not isinstance(audio, list) or not audio:
         return False
@@ -421,6 +424,33 @@ def _non_feature_title(row: dict[str, Any]) -> bool:
         if isinstance(item, dict)
     ]
     return bool(names) and all(_is_non_feature_name(name) for name in names)
+
+
+def _title_size_bytes(row: dict[str, Any]) -> int:
+    try:
+        return int(row.get("size_bytes") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _same_cut(row: dict[str, Any], other: dict[str, Any]) -> bool:
+    """True when two titles are copies of one program, not two episodes.
+
+    Fringe commentary playlists match the feature duration *and* byte size.
+    Another episode at the same runtime has a different size.
+    """
+    try:
+        dur = int(row.get("duration_sec") or 0)
+        other_dur = int(other.get("duration_sec") or 0)
+    except (TypeError, ValueError):
+        return False
+    if abs(other_dur - dur) > _PRESENT_MATCH_SEC:
+        return False
+    left = _title_size_bytes(row)
+    right = _title_size_bytes(other)
+    if left > 0 and right > 0:
+        return left == right
+    return True
 
 
 def weaker_mix_twin_index(
@@ -436,7 +466,6 @@ def weaker_mix_twin_index(
         return None
     try:
         idx = int(row["index"])
-        dur = int(row.get("duration_sec") or 0)
     except (KeyError, TypeError, ValueError):
         return None
     best: tuple[tuple[int, int, int], int] | None = None
@@ -445,10 +474,9 @@ def weaker_mix_twin_index(
             continue
         try:
             other_idx = int(other["index"])
-            other_dur = int(other.get("duration_sec") or 0)
         except (TypeError, ValueError):
             continue
-        if other_idx == idx or abs(other_dur - dur) > _PRESENT_MATCH_SEC:
+        if other_idx == idx or not _same_cut(row, other):
             continue
         if _non_feature_title(other):
             continue

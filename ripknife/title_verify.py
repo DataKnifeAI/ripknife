@@ -85,7 +85,9 @@ def _audio_from_scan_row(row: dict) -> list[AudioInfo]:
 def _title_mix_row(info: TitleInfo) -> dict:
     return {
         "index": info.index,
+        "name": info.name,
         "duration_sec": info.duration_sec,
+        "size_bytes": info.size_bytes,
         "audio": [
             {
                 "name": stream.name,
@@ -499,22 +501,21 @@ def dominant_episode_titles_missing(
         if not cluster:
             return []
     tracked = {track.makemkv_title for track in manifest.tracks}
-    skipped = {entry.makemkv_title for entry in manifest.skips}
-    required = [
-        idx
-        for idx in cluster
-        if _weaker_twin_index(titles[idx], titles) is None
-    ]
-    skipped_weaker = {
-        idx
-        for idx in skipped
-        if idx in titles and _weaker_twin_index(titles[idx], titles) is not None
-    }
-    return sorted(
-        idx
-        for idx in required
-        if idx not in tracked and idx not in skipped_weaker
-    )
+    grouped: dict[tuple[int, int], list[int]] = {}
+    for idx in cluster:
+        if _weaker_twin_index(titles[idx], titles) is not None:
+            continue
+        info = titles[idx]
+        grouped.setdefault((info.duration_sec, info.size_bytes), []).append(idx)
+    missing: list[int] = []
+    for idxs in grouped.values():
+        untracked = [idx for idx in idxs if idx not in tracked]
+        if not untracked:
+            continue
+        if len(idxs) <= 2 and any(idx in tracked for idx in idxs):
+            continue
+        missing.extend(untracked)
+    return sorted(missing)
 
 
 def _movie_title_index(manifest: MovieManifest, titles: dict[int, TitleInfo]) -> int | None:

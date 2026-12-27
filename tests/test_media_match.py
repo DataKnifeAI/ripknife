@@ -792,7 +792,7 @@ def test_episode_assignment_skips_unlabeled_stereo_when_surround_twin_exists() -
             {
                 "index": 0,
                 "duration_sec": 2637,
-                "size_bytes": 100,
+                "size_bytes": 6753521664,
                 "audio": [
                     {
                         "name": "DD",
@@ -813,7 +813,7 @@ def test_episode_assignment_skips_unlabeled_stereo_when_surround_twin_exists() -
             {
                 "index": 5,
                 "duration_sec": 2637,
-                "size_bytes": 200,
+                "size_bytes": 6753521664,
                 "audio": [
                     {
                         "name": "DD",
@@ -864,6 +864,41 @@ def test_weaker_mix_twin_ignores_named_commentary_with_more_channels() -> None:
                     "language": "eng",
                     "codec": "Dolby Digital",
                     "channels": 8,
+                    "bitrate_kbps": 640,
+                }
+            ],
+        },
+    ]
+    assert media_match.weaker_mix_twin_index(rows[0], rows) is None
+
+
+def test_weaker_mix_twin_requires_same_cut_size() -> None:
+    """A 5.1 title of the same length but a different file size is another episode."""
+    rows = [
+        {
+            "index": 0,
+            "duration_sec": 2637,
+            "size_bytes": 6753521664,
+            "audio": [
+                {
+                    "name": "DD",
+                    "language": "eng",
+                    "codec": "Dolby Digital",
+                    "channels": 2,
+                    "bitrate_kbps": 192,
+                }
+            ],
+        },
+        {
+            "index": 1,
+            "duration_sec": 2637,
+            "size_bytes": 6505777152,
+            "audio": [
+                {
+                    "name": "DD",
+                    "language": "eng",
+                    "codec": "Dolby Digital",
+                    "channels": 6,
                     "bitrate_kbps": 640,
                 }
             ],
