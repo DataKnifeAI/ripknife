@@ -95,7 +95,7 @@ def test_background_run_calls_openrouter_not_agent(
     assert captured[0].get_full_url() == llm.OPENROUTER_CHAT_URL
     sent = json.loads(captured[0].data.decode("utf-8"))
     assert sent["model"] == llm.DEFAULT_MAP_MODEL
-    assert sent["model"] == "deepseek/deepseek-v3.2"
+    assert sent["model"] == "deepseek/deepseek-v4.1-flash-1017"
     assert "tools" in sent
     assert "--force" not in sent["messages"][0]["content"]
     assert "classify_disc" in sent["messages"][0]["content"]
