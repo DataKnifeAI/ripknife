@@ -839,6 +839,72 @@ def test_episode_assignment_skips_unlabeled_stereo_when_surround_twin_exists() -
     assert [(item["index"], item["episode"]) for item in assigned] == [(5, 1)]
 
 
+def test_weaker_mix_twin_ignores_named_commentary_with_more_channels() -> None:
+    """A commentary playlist is not a better mix even at 7.1."""
+    rows = [
+        {
+            "index": 0,
+            "duration_sec": 2637,
+            "audio": [
+                {
+                    "name": "DD",
+                    "language": "eng",
+                    "codec": "Dolby Digital",
+                    "channels": 6,
+                    "bitrate_kbps": 640,
+                }
+            ],
+        },
+        {
+            "index": 1,
+            "duration_sec": 2637,
+            "audio": [
+                {
+                    "name": "Commentary",
+                    "language": "eng",
+                    "codec": "Dolby Digital",
+                    "channels": 8,
+                    "bitrate_kbps": 640,
+                }
+            ],
+        },
+    ]
+    assert media_match.weaker_mix_twin_index(rows[0], rows) is None
+
+
+def test_weaker_mix_twin_does_not_match_a_later_episode() -> None:
+    """A 5.1 title half a minute away is the next episode, not a twin."""
+    rows = [
+        {
+            "index": 0,
+            "duration_sec": 2637,
+            "audio": [
+                {
+                    "name": "DD",
+                    "language": "eng",
+                    "codec": "Dolby Digital",
+                    "channels": 2,
+                    "bitrate_kbps": 192,
+                }
+            ],
+        },
+        {
+            "index": 1,
+            "duration_sec": 2668,
+            "audio": [
+                {
+                    "name": "DD",
+                    "language": "eng",
+                    "codec": "Dolby Digital",
+                    "channels": 6,
+                    "bitrate_kbps": 640,
+                }
+            ],
+        },
+    ]
+    assert media_match.weaker_mix_twin_index(rows[0], rows) is None
+
+
 def test_episode_assignment_skips_documentary_only_title() -> None:
     """A documentary playlist is not the episode it matches in length."""
     scan = {

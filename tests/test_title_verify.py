@@ -527,3 +527,49 @@ def test_validate_tv_rejects_stereo_copy_when_surround_twin_exists() -> None:
     assert not [
         i for i in validate_tv_tracks(mapped_feature, scan) if i.level == "error"
     ]
+
+
+def test_skip_of_surround_cluster_title_is_still_missing() -> None:
+    """Skipping the 5.1 twin is how Fringe S2 lost the feature mix."""
+    from ripknife.title_verify import dominant_episode_titles_missing
+
+    surround = [
+        {
+            "name": "DD",
+            "language": "eng",
+            "codec": "Dolby Digital",
+            "channels": 6,
+            "bitrate_kbps": 640,
+        }
+    ]
+    scan = {
+        "titles": [
+            {
+                "index": index,
+                "name": "ep",
+                "duration": "0:23:42",
+                "duration_sec": 1422,
+                "size_bytes": 1,
+                "audio": surround,
+            }
+            for index in range(5)
+        ]
+    }
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "show-s1-d1", "show": "Show", "season": 1},
+            "output": {"season_dir": "Show/Season 1"},
+            "tracks": [
+                {
+                    "slot": index + 1,
+                    "makemkv_title": index,
+                    "episode": f"{index + 1:02d}",
+                    "title": f"Title {index + 1}",
+                }
+                for index in range(4)
+            ],
+            "skips": [{"makemkv_title": 4, "reason": "duplicate copy of episode"}],
+        }
+    )
+    assert dominant_episode_titles_missing(manifest, scan) == [4]

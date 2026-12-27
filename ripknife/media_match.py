@@ -448,7 +448,9 @@ def weaker_mix_twin_index(
             other_dur = int(other.get("duration_sec") or 0)
         except (TypeError, ValueError):
             continue
-        if other_idx == idx or abs(other_dur - dur) > 60:
+        if other_idx == idx or abs(other_dur - dur) > _PRESENT_MATCH_SEC:
+            continue
+        if _non_feature_title(other):
             continue
         other_rank = _feature_audio_rank(other)
         if other_rank is None or other_rank <= rank:

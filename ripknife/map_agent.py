@@ -1071,7 +1071,7 @@ def _validated_manifest(
                 if issue.level == "error"
             ]
             if mix_errors:
-                raise ValueError(mix_errors[0])
+                raise ValueError("; ".join(mix_errors))
         prior_titles = _prior_series_episode_titles(model.meta.id)
         if prior_titles:
             reused = [

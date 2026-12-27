@@ -89,6 +89,7 @@ def _title_mix_row(info: TitleInfo) -> dict:
         "audio": [
             {
                 "name": stream.name,
+                "language": stream.language,
                 "channels": stream.channels,
                 "codec": stream.codec,
                 "bitrate_kbps": stream.bitrate_kbps,
@@ -336,6 +337,9 @@ def _validate_tv_track(
             )
         ]
 
+    if track.split or track.extract_chapter:
+        return []
+
     twin = _weaker_twin_index(info, titles)
     if twin is not None:
         return [
@@ -345,7 +349,7 @@ def _validate_tv_track(
             )
         ]
 
-    if track.split or track.extract_chapter or info.duration_sec >= min_episode_sec:
+    if info.duration_sec >= min_episode_sec:
         return []
 
     alt = later_title_candidate(
@@ -468,6 +472,10 @@ def dominant_episode_titles_missing(
     outlier is the play-all. Chapter extracts from that play-all are a different
     layout and are not checked here.
 
+    Stereo or commentary copies of a surround title are not required. A skip of
+    a surround cluster title is still missing: that skip dropped Fringe S2
+    feature mixes.
+
     Uses obfuscation clusters when present; otherwise a looser TV cluster so
     near-equal episode lengths (e.g. 1420s vs 1450s) still require every
     episode playlist to be mapped.
@@ -491,12 +499,22 @@ def dominant_episode_titles_missing(
         if not cluster:
             return []
     tracked = {track.makemkv_title for track in manifest.tracks}
+    skipped = {entry.makemkv_title for entry in manifest.skips}
     required = [
         idx
         for idx in cluster
         if _weaker_twin_index(titles[idx], titles) is None
     ]
-    return sorted(idx for idx in required if idx not in tracked)
+    skipped_weaker = {
+        idx
+        for idx in skipped
+        if idx in titles and _weaker_twin_index(titles[idx], titles) is not None
+    }
+    return sorted(
+        idx
+        for idx in required
+        if idx not in tracked and idx not in skipped_weaker
+    )
 
 
 def _movie_title_index(manifest: MovieManifest, titles: dict[int, TitleInfo]) -> int | None:
