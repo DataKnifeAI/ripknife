@@ -468,3 +468,174 @@ def test_dominant_episode_titles_missing_near_equal_tv_cluster() -> None:
         }
     )
     assert dominant_episode_titles_missing(manifest, scan) == [0, 1]
+
+
+def test_validate_tv_rejects_stereo_copy_when_surround_twin_exists() -> None:
+    """Fringe S2 mapped DD stereo commentary and skipped the 5.1 twin."""
+    stereo = [
+        {"name": "DD", "language": "eng", "codec": "Dolby Digital", "channels": 2, "bitrate_kbps": 192},
+        {"name": "DD", "language": "eng", "codec": "Dolby Digital", "channels": 2, "bitrate_kbps": 192},
+    ]
+    surround = [
+        {"name": "DD", "language": "eng", "codec": "Dolby Digital", "channels": 6, "bitrate_kbps": 640},
+        {"name": "DD", "language": "por", "codec": "Dolby Digital", "channels": 2, "bitrate_kbps": 192},
+    ]
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "name": "Fringe Season 2 Disc 1",
+                "duration": "0:43:57",
+                "duration_sec": 2637,
+                "size_bytes": 1,
+                "audio": stereo,
+            },
+            {
+                "index": 5,
+                "name": "Fringe Season 2 Disc 1",
+                "duration": "0:43:57",
+                "duration_sec": 2637,
+                "size_bytes": 1,
+                "audio": surround,
+            },
+        ]
+    }
+    mapped_stereo = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "fringe-s2-d1", "show": "Fringe", "season": 2, "minlength": 300},
+            "output": {"season_dir": "Season 2"},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 0, "episode": "01", "title": "A New Day in the Old Town"}
+            ],
+            "skips": [{"makemkv_title": 5, "reason": "duplicate copy of episode"}],
+        }
+    )
+    issues = validate_tv_tracks(mapped_stereo, scan)
+    assert any("weaker audio mix" in i.message and "use title 5" in i.message for i in issues)
+    mapped_feature = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "fringe-s2-d1", "show": "Fringe", "season": 2, "minlength": 300},
+            "output": {"season_dir": "Season 2"},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 5, "episode": "01", "title": "A New Day in the Old Town"}
+            ],
+            "skips": [{"makemkv_title": 0, "reason": "stereo commentary copy"}],
+        }
+    )
+    assert not [
+        i for i in validate_tv_tracks(mapped_feature, scan) if i.level == "error"
+    ]
+
+
+def test_skip_of_surround_cluster_title_is_still_missing() -> None:
+    """Skipping the 5.1 twin is how Fringe S2 lost the feature mix."""
+    from ripknife.title_verify import dominant_episode_titles_missing
+
+    surround = [
+        {
+            "name": "DD",
+            "language": "eng",
+            "codec": "Dolby Digital",
+            "channels": 6,
+            "bitrate_kbps": 640,
+        }
+    ]
+    scan = {
+        "titles": [
+            {
+                "index": index,
+                "name": "ep",
+                "duration": "0:23:42",
+                "duration_sec": 1422,
+                "size_bytes": (index + 1) * 1_000_000,
+                "audio": surround,
+            }
+            for index in range(5)
+        ]
+    }
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "show-s1-d1", "show": "Show", "season": 1},
+            "output": {"season_dir": "Show/Season 1"},
+            "tracks": [
+                {
+                    "slot": index + 1,
+                    "makemkv_title": index,
+                    "episode": f"{index + 1:02d}",
+                    "title": f"Title {index + 1}",
+                }
+                for index in range(4)
+            ],
+            "skips": [{"makemkv_title": 4, "reason": "duplicate copy of episode"}],
+        }
+    )
+    assert dominant_episode_titles_missing(manifest, scan) == [4]
+
+
+def test_skip_of_equal_rank_same_size_duplicate_is_not_missing() -> None:
+    """Two 5.1 playlists of the same cut: mapping one and skipping the copy is valid."""
+    from ripknife.title_verify import dominant_episode_titles_missing
+
+    surround = [
+        {
+            "name": "DD",
+            "language": "eng",
+            "codec": "Dolby Digital",
+            "channels": 6,
+            "bitrate_kbps": 640,
+        }
+    ]
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "name": "ep",
+                "duration": "0:43:57",
+                "duration_sec": 2637,
+                "size_bytes": 6753521664,
+                "audio": surround,
+            },
+            {
+                "index": 1,
+                "name": "ep",
+                "duration": "0:43:57",
+                "duration_sec": 2637,
+                "size_bytes": 6753521664,
+                "audio": surround,
+            },
+            {
+                "index": 2,
+                "name": "ep",
+                "duration": "0:43:56",
+                "duration_sec": 2636,
+                "size_bytes": 6505777152,
+                "audio": surround,
+            },
+        ]
+    }
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "show-s1-d1", "show": "Show", "season": 1},
+            "output": {"season_dir": "Show/Season 1"},
+            "tracks": [
+                {
+                    "slot": 1,
+                    "makemkv_title": 0,
+                    "episode": "01",
+                    "title": "First",
+                },
+                {
+                    "slot": 2,
+                    "makemkv_title": 2,
+                    "episode": "02",
+                    "title": "Second",
+                },
+            ],
+            "skips": [{"makemkv_title": 1, "reason": "duplicate playlist"}],
+        }
+    )
+    assert dominant_episode_titles_missing(manifest, scan) == []

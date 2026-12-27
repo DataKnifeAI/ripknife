@@ -411,7 +411,10 @@ def _feature_audio_rank(row: dict[str, Any]) -> tuple[int, int, int] | None:
 
 
 def _non_feature_title(row: dict[str, Any]) -> bool:
-    """True when every audio stream is commentary, documentary, or similar."""
+    """True when the playlist or every audio stream is commentary/documentary."""
+    title = str(row.get("name") or "")
+    if title and _is_non_feature_name(title):
+        return True
     audio = row.get("audio")
     if not isinstance(audio, list) or not audio:
         return False
@@ -421,6 +424,70 @@ def _non_feature_title(row: dict[str, Any]) -> bool:
         if isinstance(item, dict)
     ]
     return bool(names) and all(_is_non_feature_name(name) for name in names)
+
+
+def _title_size_bytes(row: dict[str, Any]) -> int:
+    try:
+        return int(row.get("size_bytes") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _same_cut(row: dict[str, Any], other: dict[str, Any]) -> bool:
+    """True when two titles are copies of one program, not two episodes.
+
+    Fringe commentary playlists match the feature duration *and* byte size.
+    Another episode at the same runtime has a different size.
+    """
+    try:
+        dur = int(row.get("duration_sec") or 0)
+        other_dur = int(other.get("duration_sec") or 0)
+    except (TypeError, ValueError):
+        return False
+    if abs(other_dur - dur) > _PRESENT_MATCH_SEC:
+        return False
+    left = _title_size_bytes(row)
+    right = _title_size_bytes(other)
+    if left > 0 and right > 0:
+        return left == right
+    return True
+
+
+def weaker_mix_twin_index(
+    row: dict[str, Any], rows: list[dict[str, Any]]
+) -> int | None:
+    """Index of a same-length title with a strictly better feature mix.
+
+    MakeMKV often labels commentary ``DD`` with 2 channels. That copy is
+    not the episode when a surround or lossless twin exists.
+    """
+    rank = _feature_audio_rank(row)
+    if rank is None:
+        return None
+    try:
+        idx = int(row["index"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    best: tuple[tuple[int, int, int], int] | None = None
+    for other in rows:
+        if not isinstance(other, dict) or "index" not in other:
+            continue
+        try:
+            other_idx = int(other["index"])
+        except (TypeError, ValueError):
+            continue
+        if other_idx == idx or not _same_cut(row, other):
+            continue
+        if _non_feature_title(other):
+            continue
+        other_rank = _feature_audio_rank(other)
+        if other_rank is None or other_rank <= rank:
+            continue
+        if best is None or other_rank > best[0] or (
+            other_rank == best[0] and other_idx < best[1]
+        ):
+            best = (other_rank, other_idx)
+    return best[1] if best else None
 
 
 def _typical_program_sec(runtime_min: int) -> int:
@@ -624,6 +691,8 @@ def episode_title_assignment(
         if dur < _MIN_EPISODE_SEC:
             continue
         if _non_feature_title(row):
+            continue
+        if weaker_mix_twin_index(row, title_rows(scan)) is not None:
             continue
         measured.append((idx, dur, size))
         kept.append(row)
