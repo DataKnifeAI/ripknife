@@ -468,3 +468,62 @@ def test_dominant_episode_titles_missing_near_equal_tv_cluster() -> None:
         }
     )
     assert dominant_episode_titles_missing(manifest, scan) == [0, 1]
+
+
+def test_validate_tv_rejects_stereo_copy_when_surround_twin_exists() -> None:
+    """Fringe S2 mapped DD stereo commentary and skipped the 5.1 twin."""
+    stereo = [
+        {"name": "DD", "language": "eng", "codec": "Dolby Digital", "channels": 2, "bitrate_kbps": 192},
+        {"name": "DD", "language": "eng", "codec": "Dolby Digital", "channels": 2, "bitrate_kbps": 192},
+    ]
+    surround = [
+        {"name": "DD", "language": "eng", "codec": "Dolby Digital", "channels": 6, "bitrate_kbps": 640},
+        {"name": "DD", "language": "por", "codec": "Dolby Digital", "channels": 2, "bitrate_kbps": 192},
+    ]
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "name": "Fringe Season 2 Disc 1",
+                "duration": "0:43:57",
+                "duration_sec": 2637,
+                "size_bytes": 1,
+                "audio": stereo,
+            },
+            {
+                "index": 5,
+                "name": "Fringe Season 2 Disc 1",
+                "duration": "0:43:57",
+                "duration_sec": 2637,
+                "size_bytes": 1,
+                "audio": surround,
+            },
+        ]
+    }
+    mapped_stereo = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "fringe-s2-d1", "show": "Fringe", "season": 2, "minlength": 300},
+            "output": {"season_dir": "Season 2"},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 0, "episode": "01", "title": "A New Day in the Old Town"}
+            ],
+            "skips": [{"makemkv_title": 5, "reason": "duplicate copy of episode"}],
+        }
+    )
+    issues = validate_tv_tracks(mapped_stereo, scan)
+    assert any("weaker audio mix" in i.message and "use title 5" in i.message for i in issues)
+    mapped_feature = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {"id": "fringe-s2-d1", "show": "Fringe", "season": 2, "minlength": 300},
+            "output": {"season_dir": "Season 2"},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 5, "episode": "01", "title": "A New Day in the Old Town"}
+            ],
+            "skips": [{"makemkv_title": 0, "reason": "stereo commentary copy"}],
+        }
+    )
+    assert not [
+        i for i in validate_tv_tracks(mapped_feature, scan) if i.level == "error"
+    ]

@@ -150,6 +150,7 @@ Manifest requirements:
   - Do NOT omit stream_defaults on movies — discs often mark non-English audio as default
   - Map the main program, not a documentary or commentary version. The feature mix is the best program audio in audio_default's language: more channels, then lossless, then higher bitrate.
   - A scan title whose audio is only commentary or documentary is that version. Skip it.
+  - A same-length title whose English audio is only 2-channel (MakeMKV often labels it DD, not Commentary) is that copy when another title has surround or lossless. Map the better mix. Do not skip the 5.1 twin as a duplicate.
   - When separate titles and a combined title have the same feature mix, map the separate titles and skip the combined title.
   - When the combined title has the better mix (surround or lossless) and the separate titles are stereo, commentary, or documentary copies, map the combined title and split it at the episode boundaries. Do not map the weaker copies.
 - Match existing manifest style (stream_defaults, nas, post blocks)

@@ -30,7 +30,7 @@ from ripknife.paths import (
     resolve_config_file,
 )
 from ripknife.skills import read_skill, skill_path
-from ripknife.title_verify import dominant_episode_titles_missing
+from ripknife.title_verify import dominant_episode_titles_missing, validate_tv_tracks
 
 MAP_LOG = LOG_ROOT / "map.log"
 READY_DIR = ROOT / "staging" / "ready"
@@ -1065,6 +1065,13 @@ def _validated_manifest(
                     f"{listed} at the dominant duration; "
                     "those are episodes, not duplicate copies"
                 )
+            mix_errors = [
+                issue.message
+                for issue in validate_tv_tracks(model, scan_data)
+                if issue.level == "error"
+            ]
+            if mix_errors:
+                raise ValueError(mix_errors[0])
         prior_titles = _prior_series_episode_titles(model.meta.id)
         if prior_titles:
             reused = [

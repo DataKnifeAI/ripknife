@@ -423,6 +423,43 @@ def _non_feature_title(row: dict[str, Any]) -> bool:
     return bool(names) and all(_is_non_feature_name(name) for name in names)
 
 
+def weaker_mix_twin_index(
+    row: dict[str, Any], rows: list[dict[str, Any]]
+) -> int | None:
+    """Index of a same-length title with a strictly better feature mix.
+
+    MakeMKV often labels commentary ``DD`` with 2 channels. That copy is
+    not the episode when a surround or lossless twin exists.
+    """
+    rank = _feature_audio_rank(row)
+    if rank is None:
+        return None
+    try:
+        idx = int(row["index"])
+        dur = int(row.get("duration_sec") or 0)
+    except (KeyError, TypeError, ValueError):
+        return None
+    best: tuple[tuple[int, int, int], int] | None = None
+    for other in rows:
+        if not isinstance(other, dict) or "index" not in other:
+            continue
+        try:
+            other_idx = int(other["index"])
+            other_dur = int(other.get("duration_sec") or 0)
+        except (TypeError, ValueError):
+            continue
+        if other_idx == idx or abs(other_dur - dur) > 60:
+            continue
+        other_rank = _feature_audio_rank(other)
+        if other_rank is None or other_rank <= rank:
+            continue
+        if best is None or other_rank > best[0] or (
+            other_rank == best[0] and other_idx < best[1]
+        ):
+            best = (other_rank, other_idx)
+    return best[1] if best else None
+
+
 def _typical_program_sec(runtime_min: int) -> int:
     """Disc program is shorter than the broadcast slot.
 
@@ -624,6 +661,8 @@ def episode_title_assignment(
         if dur < _MIN_EPISODE_SEC:
             continue
         if _non_feature_title(row):
+            continue
+        if weaker_mix_twin_index(row, title_rows(scan)) is not None:
             continue
         measured.append((idx, dur, size))
         kept.append(row)

@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ripknife.makemkv import ScanResult, TitleInfo
+from ripknife.makemkv import AudioInfo, ScanResult, TitleInfo
 from ripknife.models import MovieManifest, TvDiscManifest, TvTrack, ValidationRules
 from ripknife.post_rip_verify import effective_min_size_bytes
 
@@ -54,6 +54,60 @@ class TitleIssue:
     message: str
 
 
+def _audio_from_scan_row(row: dict) -> list[AudioInfo]:
+    audio = row.get("audio")
+    if not isinstance(audio, list):
+        return []
+    parsed: list[AudioInfo] = []
+    for item in audio:
+        if not isinstance(item, dict):
+            continue
+        try:
+            channels = int(item.get("channels") or 0)
+        except (TypeError, ValueError):
+            channels = 0
+        try:
+            bitrate = int(item.get("bitrate_kbps") or 0)
+        except (TypeError, ValueError):
+            bitrate = 0
+        parsed.append(
+            AudioInfo(
+                name=str(item.get("name") or ""),
+                language=str(item.get("language") or ""),
+                codec=str(item.get("codec") or ""),
+                channels=channels,
+                bitrate_kbps=bitrate,
+            )
+        )
+    return parsed
+
+
+def _title_mix_row(info: TitleInfo) -> dict:
+    return {
+        "index": info.index,
+        "duration_sec": info.duration_sec,
+        "audio": [
+            {
+                "name": stream.name,
+                "channels": stream.channels,
+                "codec": stream.codec,
+                "bitrate_kbps": stream.bitrate_kbps,
+            }
+            for stream in info.audio
+        ],
+    }
+
+
+def _title_mix_rows(titles: dict[int, TitleInfo]) -> list[dict]:
+    return [_title_mix_row(info) for info in titles.values()]
+
+
+def _weaker_twin_index(info: TitleInfo, titles: dict[int, TitleInfo]) -> int | None:
+    from ripknife.media_match import weaker_mix_twin_index
+
+    return weaker_mix_twin_index(_title_mix_row(info), _title_mix_rows(titles))
+
+
 def titles_from_scan_json(scan_data: dict) -> dict[int, TitleInfo]:
     titles: dict[int, TitleInfo] = {}
     for row in scan_data.get("titles", []):
@@ -64,6 +118,7 @@ def titles_from_scan_json(scan_data: dict) -> dict[int, TitleInfo]:
             duration=row.get("duration", ""),
             duration_sec=int(row.get("duration_sec", 0)),
             size_bytes=int(row.get("size_bytes", 0)),
+            audio=_audio_from_scan_row(row),
         )
     return titles
 
@@ -281,6 +336,15 @@ def _validate_tv_track(
             )
         ]
 
+    twin = _weaker_twin_index(info, titles)
+    if twin is not None:
+        return [
+            TitleIssue(
+                "error",
+                f"{label}: title {idx} is a weaker audio mix; use title {twin}",
+            )
+        ]
+
     if track.split or track.extract_chapter or info.duration_sec >= min_episode_sec:
         return []
 
@@ -427,10 +491,12 @@ def dominant_episode_titles_missing(
         if not cluster:
             return []
     tracked = {track.makemkv_title for track in manifest.tracks}
-    skipped = {entry.makemkv_title for entry in manifest.skips}
-    return sorted(
-        idx for idx in cluster if idx not in tracked and idx not in skipped
-    )
+    required = [
+        idx
+        for idx in cluster
+        if _weaker_twin_index(titles[idx], titles) is None
+    ]
+    return sorted(idx for idx in required if idx not in tracked)
 
 
 def _movie_title_index(manifest: MovieManifest, titles: dict[int, TitleInfo]) -> int | None:

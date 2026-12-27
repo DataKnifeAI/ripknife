@@ -785,6 +785,60 @@ def test_episode_assignment_skips_commentary_only_title() -> None:
     assert [(item["index"], item["episode"]) for item in assigned] == [(1, 1)]
 
 
+def test_episode_assignment_skips_unlabeled_stereo_when_surround_twin_exists() -> None:
+    """MakeMKV often names commentary DD; a 5.1 twin is the episode."""
+    scan = {
+        "titles": [
+            {
+                "index": 0,
+                "duration_sec": 2637,
+                "size_bytes": 100,
+                "audio": [
+                    {
+                        "name": "DD",
+                        "language": "eng",
+                        "codec": "Dolby Digital",
+                        "channels": 2,
+                        "bitrate_kbps": 192,
+                    },
+                    {
+                        "name": "DD",
+                        "language": "eng",
+                        "codec": "Dolby Digital",
+                        "channels": 2,
+                        "bitrate_kbps": 192,
+                    },
+                ],
+            },
+            {
+                "index": 5,
+                "duration_sec": 2637,
+                "size_bytes": 200,
+                "audio": [
+                    {
+                        "name": "DD",
+                        "language": "eng",
+                        "codec": "Dolby Digital",
+                        "channels": 6,
+                        "bitrate_kbps": 640,
+                    },
+                    {
+                        "name": "DD",
+                        "language": "por",
+                        "codec": "Dolby Digital",
+                        "channels": 2,
+                        "bitrate_kbps": 192,
+                    },
+                ],
+            },
+        ],
+        "identification": {"feature_duration_sec": 2637},
+    }
+    episodes = [(1, "A New Day in the Old Town", 60), (2, "Night of Desirable Objects", 60)]
+    assigned = media_match.episode_title_assignment(scan, episodes)
+    assert [(item["index"], item["episode"]) for item in assigned] == [(5, 1)]
+
+
 def test_episode_assignment_skips_documentary_only_title() -> None:
     """A documentary playlist is not the episode it matches in length."""
     scan = {
