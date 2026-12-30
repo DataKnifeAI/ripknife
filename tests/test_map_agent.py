@@ -611,6 +611,11 @@ def test_series_prefix_strips_season_disc() -> None:
     assert map_agent.series_prefix("example-movie-1983") == "example-movie-1983"
     assert map_agent.series_prefix("dan-da-dan-season-one-disc-two") == "dan-da-dan"
     assert map_agent.series_prefix("dan-da-dan-season-one-disc-one") == "dan-da-dan"
+    assert map_agent.series_prefix("neon-genesis-evangelion-disc-2") == (
+        "neon-genesis-evangelion"
+    )
+    assert map_agent.series_prefix("86-eighty-six-disc-3") == "86-eighty-six"
+    assert map_agent.series_prefix("example-show-disc-12-extras") == "example-show"
 
 
 

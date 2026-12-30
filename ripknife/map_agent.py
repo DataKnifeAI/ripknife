@@ -73,9 +73,12 @@ _RESOURCE_RE = re.compile(
 _AMBIGUOUS_RE = re.compile(r"(?m)^MAP_AMBIGUOUS:")
 # Numeric (s1-d2 / season-1-disc-2) and word (season-one-disc-two) suffixes.
 _SEASON_TOKEN = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+# A disc suffix without a season token still names the series:
+# "neon-genesis-evangelion-disc-2" continues "neon-genesis-evangelion".
 _SERIES_SUFFIX_RE = re.compile(
-    rf"-(?:s\d+|season-{_SEASON_TOKEN})"
-    rf"(?:-d\d+|-disc-{_SEASON_TOKEN})?(?:-.*)?$",
+    rf"(?:-(?:s\d+|season-{_SEASON_TOKEN})"
+    rf"(?:-(?:d\d+|disc-{_SEASON_TOKEN}))?|-(?:d\d+|disc-{_SEASON_TOKEN}))"
+    rf"(?:-.*)?$",
     re.IGNORECASE,
 )
 # Prompt allows staging/ready/<identified-slug>.yaml instead of {disc_id}.yaml
