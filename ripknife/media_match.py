@@ -32,6 +32,10 @@ _SEASON_PACKAGING_RE = re.compile(
     r"\b(?:season|series|cour)\b",
     re.IGNORECASE,
 )
+_DISC_PACKAGING_RE = re.compile(
+    r"\bdisc\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b",
+    re.IGNORECASE,
+)
 _DISC_ID_SEASON_RE = re.compile(
     r"(?:^|-)"
     r"(?:s(?P<num>\d+)|season-(?P<token>\d+|one|two|three|four|five|six|seven|eight|nine|ten))"
@@ -165,6 +169,11 @@ def label_words(label: str) -> str:
 def has_season_packaging(label: str) -> bool:
     """True when the label names a season, series, or cour, including ``Show_Season_1``."""
     return bool(_SEASON_PACKAGING_RE.search(label_words(label)))
+
+
+def has_disc_packaging(label: str) -> bool:
+    """True when the label numbers a disc (``Show - Disc 1`` / ``Disc One``)."""
+    return bool(_DISC_PACKAGING_RE.search(label_words(label)))
 
 
 def disc_label(scan: dict[str, Any], meta: dict[str, Any] | None = None) -> str:
@@ -1386,6 +1395,28 @@ def build_media_match_context(
             hint = _hint_from_recorded_title(
                 fingerprint, bluray, allow_generic_bluray=False
             )
+        if hint is None and has_disc_packaging(label) and query:
+            disc_id = scan_json.name.removesuffix(".scan.json")
+            season = (
+                season_from_label(label)
+                or season_from_disc_id(disc_id)
+                or 1
+            )
+            episodes = tvmaze.fetch_season_episode_names(query, season)
+            if episodes:
+                notes = [n for n in notes if not n.startswith("shape=")]
+                notes.insert(0, "shape=tv")
+                notes.append(f"tvmaze_episodes={len(episodes)}")
+                return MediaMatchContext(
+                    shape=DiscShape.TV,
+                    label=label,
+                    feature_duration_sec=feature,
+                    feature_title_index=feat_idx,
+                    episode_cluster=cluster,
+                    season=season,
+                    tv_episodes=episodes,
+                    notes=notes,
+                )
         ctx.movie_hint = hint
         if hint:
             notes.append(f"movie_hint={hint.display()} animated={hint.animated}")

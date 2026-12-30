@@ -1061,3 +1061,28 @@ def test_ambiguous_fingerprint_sets_movie_hint(tmp_path: Path) -> None:
     assert ctx.movie_hint is not None
     assert ctx.movie_hint.title == "Harbor Lantern"
     assert ctx.movie_hint.source == "fingerprint"
+
+
+def test_disc_play_all_with_tvmaze_hit_is_tv(tmp_path: Path, monkeypatch) -> None:
+    """A Show - Disc 1 play-all is TV when TVMaze knows the series."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [(1, "Angel Attack"), (2, "The Beast")],
+    )
+    monkeypatch.setattr(
+        "ripknife.media_match.fetch_movie_hint",
+        lambda *_args, **_kwargs: None,
+    )
+    scan = _write_scan(
+        tmp_path / "neon-genesis-evangelion-disc-1.scan.json",
+        {
+            "disc_name": "Neon Genesis Evangelion - Disc 1",
+            "titles": [{"index": 0, "duration_sec": 10151}],
+            "identification": {"feature_duration_sec": 10151},
+        },
+    )
+    ctx = media_match.build_media_match_context(scan)
+    assert ctx.shape is media_match.DiscShape.TV
+    assert ctx.required_kind == "tv_disc"
+    assert ctx.season == 1
+    assert [name for _n, name in ctx.tv_episodes] == ["Angel Attack", "The Beast"]
