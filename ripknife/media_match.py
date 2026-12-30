@@ -1413,9 +1413,9 @@ def build_media_match_context(
             )
             try:
                 episodes = tvmaze.fetch_season_episode_names(query, season)
-            except (OSError, TimeoutError, ValueError):
+            except (OSError, TimeoutError, ValueError, TypeError):
                 episodes = []
-            if episodes:
+            if len(episodes) >= 6:
                 notes = [n for n in notes if not n.startswith("shape=")]
                 notes.insert(0, "shape=tv")
                 notes.append(f"tvmaze_episodes={len(episodes)}")

@@ -1067,7 +1067,14 @@ def test_disc_play_all_with_tvmaze_hit_is_tv(tmp_path: Path, monkeypatch) -> Non
     """A Show - Disc 1 play-all is TV when TVMaze knows the series."""
     monkeypatch.setattr(
         "ripknife.tvmaze.fetch_season_episode_names",
-        lambda *_args, **_kwargs: [(1, "Angel Attack"), (2, "The Beast")],
+        lambda *_args, **_kwargs: [
+            (1, "Angel Attack"),
+            (2, "The Beast"),
+            (3, "A Transfer"),
+            (4, "Hedgehog's Dilemma"),
+            (5, "Rei I"),
+            (6, "Rei II"),
+        ],
     )
     monkeypatch.setattr(
         "ripknife.media_match.fetch_movie_hint",
@@ -1085,7 +1092,14 @@ def test_disc_play_all_with_tvmaze_hit_is_tv(tmp_path: Path, monkeypatch) -> Non
     assert ctx.shape is media_match.DiscShape.TV
     assert ctx.required_kind == "tv_disc"
     assert ctx.season == 1
-    assert [name for _n, name in ctx.tv_episodes] == ["Angel Attack", "The Beast"]
+    assert [name for _n, name in ctx.tv_episodes] == [
+        "Angel Attack",
+        "The Beast",
+        "A Transfer",
+        "Hedgehog's Dilemma",
+        "Rei I",
+        "Rei II",
+    ]
 
 
 def test_short_disc_one_film_stays_movie_despite_tvmaze(tmp_path: Path, monkeypatch) -> None:
@@ -1150,6 +1164,28 @@ def test_tvmaze_error_leaves_disc_one_as_movie(tmp_path: Path, monkeypatch) -> N
         tmp_path / "neon-genesis-evangelion-disc-1.scan.json",
         {
             "disc_name": "Neon Genesis Evangelion - Disc 1",
+            "titles": [{"index": 0, "duration_sec": 10151}],
+            "identification": {"feature_duration_sec": 10151},
+        },
+    )
+    ctx = media_match.build_media_match_context(scan)
+    assert ctx.shape is media_match.DiscShape.MOVIE
+
+
+def test_few_tvmaze_hits_on_long_disc_one_stays_movie(tmp_path: Path, monkeypatch) -> None:
+    """A 2-title TVMaze collision is not enough to call a 2h Disc 1 a season play-all."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [(1, "Pilot"), (2, "Next")],
+    )
+    monkeypatch.setattr(
+        "ripknife.media_match.fetch_movie_hint",
+        lambda *_args, **_kwargs: None,
+    )
+    scan = _write_scan(
+        tmp_path / "avatar-disc-1.scan.json",
+        {
+            "disc_name": "Avatar - Disc 1",
             "titles": [{"index": 0, "duration_sec": 10151}],
             "identification": {"feature_duration_sec": 10151},
         },
