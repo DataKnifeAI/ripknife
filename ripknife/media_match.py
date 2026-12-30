@@ -1395,7 +1395,14 @@ def build_media_match_context(
             hint = _hint_from_recorded_title(
                 fingerprint, bluray, allow_generic_bluray=False
             )
-        if hint is None and has_disc_packaging(label) and query:
+        if (
+            hint is None
+            and not (isinstance(fingerprint, str) and fingerprint.strip())
+            and has_disc_packaging(label)
+            and query
+            and feature is not None
+            and feature >= 2 * 3600
+        ):
             disc_id = scan_json.name.removesuffix(".scan.json")
             season = (
                 season_from_label(label)

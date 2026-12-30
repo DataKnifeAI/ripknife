@@ -1086,3 +1086,28 @@ def test_disc_play_all_with_tvmaze_hit_is_tv(tmp_path: Path, monkeypatch) -> Non
     assert ctx.required_kind == "tv_disc"
     assert ctx.season == 1
     assert [name for _n, name in ctx.tv_episodes] == ["Angel Attack", "The Beast"]
+
+
+def test_short_disc_one_film_stays_movie_despite_tvmaze(tmp_path: Path, monkeypatch) -> None:
+    """A one-hour Disc 1 feature is not a season play-all even if TVMaze collides."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [(1, "Pilot")],
+    )
+    monkeypatch.setattr(
+        "ripknife.media_match.fetch_movie_hint",
+        lambda *_args, **_kwargs: None,
+    )
+    scan = _write_scan(
+        tmp_path / "example-film-disc-one.scan.json",
+        {
+            "disc_name": "Example Film Disc One",
+            "titles": [
+                {"index": 0, "duration_sec": 6007},
+                {"index": 1, "duration_sec": 400},
+            ],
+            "identification": {"feature_duration_sec": 6007},
+        },
+    )
+    ctx = media_match.build_media_match_context(scan)
+    assert ctx.shape is media_match.DiscShape.MOVIE
