@@ -36,6 +36,7 @@ _DISC_PACKAGING_RE = re.compile(
     r"\bdisc\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b",
     re.IGNORECASE,
 )
+_LABEL_YEAR_RE = re.compile(r"\((?:19|20)\d{2}\)")
 _DISC_ID_SEASON_RE = re.compile(
     r"(?:^|-)"
     r"(?:s(?P<num>\d+)|season-(?P<token>\d+|one|two|three|four|five|six|seven|eight|nine|ten))"
@@ -1402,6 +1403,7 @@ def build_media_match_context(
             and query
             and feature is not None
             and feature >= 2 * 3600
+            and _LABEL_YEAR_RE.search(label) is None
         ):
             disc_id = scan_json.name.removesuffix(".scan.json")
             season = (
@@ -1409,7 +1411,10 @@ def build_media_match_context(
                 or season_from_disc_id(disc_id)
                 or 1
             )
-            episodes = tvmaze.fetch_season_episode_names(query, season)
+            try:
+                episodes = tvmaze.fetch_season_episode_names(query, season)
+            except (OSError, TimeoutError, ValueError):
+                episodes = []
             if episodes:
                 notes = [n for n in notes if not n.startswith("shape=")]
                 notes.insert(0, "shape=tv")
