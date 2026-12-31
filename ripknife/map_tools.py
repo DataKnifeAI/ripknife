@@ -357,10 +357,26 @@ class MapToolSession:
                 "If empty, submit_map action=stop — do not invent Episode N."
             )
         elif not unused:
-            instruction = (
-                "Every catalog title is already on a prior disc of this season. "
-                "submit_map action=stop — do not reuse those titles."
+            leftover = media_match.leftover_disc_is_set_film(
+                scan,
+                media_match.load_meta_dict(self.meta_json),
+                unused=[],
+                catalog_count=len(episodes),
+                feature=ctx.feature_duration_sec,
+                cluster=media_match.tv_episode_cluster(scan),
             )
+            if leftover:
+                instruction = (
+                    "Every catalog title is already on a prior disc of this season. "
+                    "The leftover long title is a film on this Blu-ray set. "
+                    "Call lookup_movie next — do not submit_map stop and do not "
+                    "reuse episode numbers."
+                )
+            else:
+                instruction = (
+                    "Every catalog title is already on a prior disc of this season. "
+                    "submit_map action=stop — do not reuse those titles."
+                )
         elif assignment:
             instruction = (
                 "Map only these titles, in episode order. One episode is one "
@@ -477,12 +493,39 @@ class MapToolSession:
     def _lookup_movie(self, arguments: dict[str, Any]) -> ToolOutcome:
         ctx = self.classify()
         if ctx.shape is media_match.DiscShape.TV:
-            return ToolOutcome(
-                {
-                    "ok": False,
-                    "error": "disc is TV-shaped; use lookup_tv_episodes, not movie lookup",
-                }
+            scan = media_match.load_scan_dict(self.scan_json)
+            meta = media_match.load_meta_dict(self.meta_json)
+            catalog: list[tuple] = list(ctx.tv_episodes or [])
+            if not catalog:
+                query = tvmaze.show_query_from_disc_name(ctx.label) or ctx.label
+                season = ctx.season or 1
+                try:
+                    catalog = tvmaze.fetch_season_episode_names(query, season)
+                except (OSError, TimeoutError, ValueError, TypeError):
+                    return ToolOutcome(
+                        {
+                            "ok": False,
+                            "error": (
+                                "disc is TV-shaped; catalog fetch failed — "
+                                "use lookup_tv_episodes, not movie lookup"
+                            ),
+                        }
+                    )
+            leftover_film = media_match.leftover_disc_is_set_film(
+                scan,
+                meta,
+                unused=self._unused_episodes(catalog),
+                catalog_count=len(catalog),
+                feature=ctx.feature_duration_sec,
+                cluster=media_match.tv_episode_cluster(scan),
             )
+            if not leftover_film:
+                return ToolOutcome(
+                    {
+                        "ok": False,
+                        "error": "disc is TV-shaped; use lookup_tv_episodes, not movie lookup",
+                    }
+                )
         query = str(arguments.get("title_query") or "").strip()
         if not query:
             query = tvmaze.show_query_from_disc_name(ctx.label) or ctx.label

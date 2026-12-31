@@ -49,6 +49,7 @@ Naming (critical):
 - If identification.ambiguous is true, the collision is already known. Return JSON with action ambiguous and manifest null. Do not write YAML.
 - Never return action ambiguous when identification.ambiguous is false and identification.bluray_title or fingerprint_title is set.
   Clear season discs (e.g. "DAN DA DAN: Season One - Disc One") are TV maps, not film runtime collisions. Write the TV disc YAML, or return stop if episode names are unknown.
+- A TV Blu-ray set's later disc can be the films (Death/EoE on NGE Disc 5) once the season files are already on the NAS. classify_disc is movie then. Call lookup_movie; nas.movies true; skip extras. Do not submit_map stop and do not reuse episode numbers.
 - meta.title_candidates / meta.preferred_id / meta.identified_title are hints. Ignore them when they contradict a fingerprint or when the disc is ambiguous.
 - If still unknown after hints + research, leave pending and do NOT invent a placeholder title. Do not write YAML.
 

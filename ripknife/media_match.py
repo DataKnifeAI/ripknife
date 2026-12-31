@@ -1368,6 +1368,37 @@ def clear_title_blocks_ambiguous(scan: dict[str, Any]) -> bool:
     return clear_identification_title(scan) is not None
 
 
+def leftover_disc_is_set_film(
+    scan: dict[str, Any],
+    meta: dict[str, Any] | None,
+    *,
+    unused: list[int],
+    catalog_count: int,
+    feature: int | None,
+    cluster: tuple[int, ...],
+) -> bool:
+    """True when a complete season's leftover Disc N title is the set's films.
+
+    Catalog completeness alone is not enough: an episode play-all or cluster
+    on a later disc stays TV even if the NAS listing looks full.
+    """
+    if catalog_count < 6 or unused:
+        return False
+    if cluster or feature_is_episode_play_all(scan, feature, cluster):
+        return False
+    if not has_movie_feature_outlier(scan, meta):
+        return False
+    # A lone multi-hour playlist (season discs 1–4) is still TV, not the films.
+    feature_sec = feature or 0
+    others = [
+        int(row.get("duration_sec") or 0)
+        for row in title_rows(scan)
+        if isinstance(row, dict)
+        and abs(int(row.get("duration_sec") or 0) - feature_sec) > 60
+    ]
+    return bool(others)
+
+
 def build_media_match_context(
     scan_json: Path,
     meta_json: Path | None = None,
