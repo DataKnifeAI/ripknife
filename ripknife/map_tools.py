@@ -368,8 +368,14 @@ class MapToolSession:
                     feature_duration_sec=ctx.feature_duration_sec,
                     feature_title_index=ctx.feature_title_index,
                     episode_cluster=ctx.episode_cluster,
+                    season=ctx.season,
                     movie_hint=ctx.movie_hint,
-                    notes=["shape=movie", "tv_catalog_on_nas_keep_movie"],
+                    notes=[
+                        n
+                        for n in ctx.notes
+                        if not str(n).startswith("shape=")
+                    ]
+                    + ["shape=movie", "tv_catalog_on_nas_keep_movie"],
                 )
                 instruction = (
                     "Every catalog title is already on a prior disc of this season. "

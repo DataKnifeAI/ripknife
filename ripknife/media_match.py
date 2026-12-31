@@ -1378,6 +1378,8 @@ def _unused_tv_episode_numbers(
     A Disc N volume with a long title is a TV play-all only while episodes
     remain. Once the season is on the share, that title is the set's films.
     """
+    # ImportError must propagate — swallowing it looks like an empty library
+    # and would flip a movie disc back into a TV play-all.
     from ripknife.map_agent import season_library_durations
 
     try:
