@@ -362,13 +362,15 @@ class MapToolSession:
                 and ctx.feature_duration_sec >= media_match.MOVIE_FEATURE_MIN_SEC
             )
             if theatrical:
-                ctx.shape = media_match.DiscShape.MOVIE
-                ctx.tv_episodes = []
-                ctx.notes = [
-                    n for n in ctx.notes if not str(n).startswith("shape=")
-                ]
-                ctx.notes.insert(0, "shape=movie")
-                ctx.notes.append("tv_catalog_on_nas_keep_movie")
+                self._ctx = media_match.MediaMatchContext(
+                    shape=media_match.DiscShape.MOVIE,
+                    label=ctx.label,
+                    feature_duration_sec=ctx.feature_duration_sec,
+                    feature_title_index=ctx.feature_title_index,
+                    episode_cluster=ctx.episode_cluster,
+                    movie_hint=ctx.movie_hint,
+                    notes=["shape=movie", "tv_catalog_on_nas_keep_movie"],
+                )
                 instruction = (
                     "Every catalog title is already on a prior disc of this season. "
                     "The leftover long title is a film on this Blu-ray set. "

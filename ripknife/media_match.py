@@ -1378,10 +1378,9 @@ def _unused_tv_episode_numbers(
     A Disc N volume with a long title is a TV play-all only while episodes
     remain. Once the season is on the share, that title is the set's films.
     """
-    present: dict[int, int] = {}
-    try:
-        from ripknife.map_agent import season_library_durations
+    from ripknife.map_agent import season_library_durations
 
+    try:
         present = season_library_durations(disc_id, season)
     except (OSError, TypeError, ValueError):
         present = {}
