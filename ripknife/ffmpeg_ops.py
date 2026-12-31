@@ -42,6 +42,29 @@ def probe_duration(path: Path) -> int:
     return duration
 
 
+def set_container_title(path: Path, title: str, *, dry_run: bool = False) -> None:
+    """Replace the MakeMKV disc-volume title so Plex matches the episode name."""
+    cleaned = title.strip()
+    if not cleaned or not path.is_file():
+        return
+    tool = shutil.which("mkvpropedit")
+    if tool is None:
+        local = Path.home() / ".local" / "bin" / "mkvpropedit"
+        tool = str(local) if local.is_file() else None
+    if tool is None:
+        logger.warning("mkvpropedit not found; leaving container title on %s", path.name)
+        return
+    cmd = [tool, str(path), "--set", f"title={cleaned}"]
+    log_debug("$ %s", " ".join(cmd))
+    if dry_run:
+        return
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()
+        detail = err.splitlines()[-1] if err else f"exit {proc.returncode}"
+        logger.warning("mkvpropedit title failed on %s: %s", path.name, detail)
+
+
 def _probe_streams(path: Path) -> list[dict]:
     cmd = [
         "ffprobe",

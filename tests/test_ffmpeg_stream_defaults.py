@@ -119,3 +119,44 @@ def test_apply_stream_defaults_or_keep_moves_when_no_langs(tmp_path: Path) -> No
     assert apply_stream_defaults_or_keep(src, dest) == dest
     assert dest.read_bytes() == b"a"
     assert not src.exists()
+
+
+def test_set_container_title_uses_mkvpropedit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plex reads format title; MakeMKV stores the disc volume there."""
+    from ripknife.ffmpeg_ops import set_container_title
+
+    dest = tmp_path / "Fringe - 1x05 - Power Hungry.mkv"
+    dest.write_bytes(b"x")
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object):
+        calls.append(list(cmd))
+
+        class Result:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return Result()
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.shutil.which", lambda _name: "/usr/bin/mkvpropedit")
+    monkeypatch.setattr("ripknife.ffmpeg_ops.subprocess.run", fake_run)
+    set_container_title(dest, "Power Hungry")
+    assert calls
+    assert Path(calls[0][0]).name == "mkvpropedit"
+    assert "--set" in calls[0]
+    assert "title=Power Hungry" in calls[0]
+
+
+def test_set_container_title_skips_blank(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ripknife.ffmpeg_ops import set_container_title
+
+    dest = tmp_path / "ep.mkv"
+    dest.write_bytes(b"x")
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.subprocess.run",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("should not run")),
+    )
+    set_container_title(dest, "  ")
