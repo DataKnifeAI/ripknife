@@ -1383,11 +1383,14 @@ def _unused_tv_episode_numbers(
         from ripknife.map_agent import season_library_durations
 
         present = season_library_durations(disc_id, season)
-    except (OSError, TypeError, ValueError, ImportError):
+    except (OSError, TypeError, ValueError):
         present = {}
     unused: list[int] = []
     for episode in episodes:
-        number = tvmaze.episode_fields(episode)[0]
+        try:
+            number = tvmaze.episode_fields(episode)[0]
+        except (TypeError, ValueError, IndexError):
+            continue
         if number not in present and number not in unused:
             unused.append(number)
     return unused
@@ -1488,23 +1491,22 @@ def build_media_match_context(
                 episodes = tvmaze.fetch_season_episode_names(query, season)
             except (OSError, TimeoutError, ValueError, TypeError):
                 episodes = []
-            if len(episodes) >= 6 and _unused_tv_episode_numbers(
-                episodes, disc_id, season
-            ):
-                notes = [n for n in notes if not n.startswith("shape=")]
-                notes.insert(0, "shape=tv")
-                notes.append(f"tvmaze_episodes={len(episodes)}")
-                return MediaMatchContext(
-                    shape=DiscShape.TV,
-                    label=label,
-                    feature_duration_sec=feature,
-                    feature_title_index=feat_idx,
-                    episode_cluster=cluster,
-                    season=season,
-                    tv_episodes=episodes,
-                    notes=notes,
-                )
             if len(episodes) >= 6:
+                unused = _unused_tv_episode_numbers(episodes, disc_id, season)
+                if unused:
+                    notes = [n for n in notes if not n.startswith("shape=")]
+                    notes.insert(0, "shape=tv")
+                    notes.append(f"tvmaze_episodes={len(episodes)}")
+                    return MediaMatchContext(
+                        shape=DiscShape.TV,
+                        label=label,
+                        feature_duration_sec=feature,
+                        feature_title_index=feat_idx,
+                        episode_cluster=cluster,
+                        season=season,
+                        tv_episodes=episodes,
+                        notes=notes,
+                    )
                 notes.append("tv_catalog_on_nas_keep_movie")
         ctx.movie_hint = hint
         if hint:

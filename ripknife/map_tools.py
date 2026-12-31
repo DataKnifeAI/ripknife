@@ -363,6 +363,12 @@ class MapToolSession:
             )
             if theatrical:
                 ctx.shape = media_match.DiscShape.MOVIE
+                ctx.tv_episodes = []
+                ctx.notes = [
+                    n for n in ctx.notes if not str(n).startswith("shape=")
+                ]
+                ctx.notes.insert(0, "shape=movie")
+                ctx.notes.append("tv_catalog_on_nas_keep_movie")
                 instruction = (
                     "Every catalog title is already on a prior disc of this season. "
                     "The leftover long title is a film on this Blu-ray set. "
