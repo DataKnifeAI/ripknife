@@ -768,6 +768,21 @@ def _play_all_episode_window(
     return max(windows, key=score)
 
 
+def _play_all_tail(
+    episodes: list[tuple[int, str, int]],
+    covered: list[tuple[int, str, int]],
+    present: dict[int, int] | None,
+) -> list[tuple[int, str, int]]:
+    """Catalog rows this play-all did not cover, excluding already-held numbers."""
+    covered_nums = {episode[0] for episode in covered}
+    held = present or {}
+    return [
+        episode
+        for episode in episodes
+        if episode[0] not in covered_nums and episode[0] not in held
+    ]
+
+
 def _play_all_with_better_mix(
     episodes: list[tuple[int, str, int]],
     rows: list[dict[str, Any]],
@@ -800,8 +815,7 @@ def _play_all_with_better_mix(
     used = {int(longest["index"])} | {int(row["index"]) for row in copies}
     assigned = [_span_row(longest, covered_eps, copies)]
     leftover = [row for row in rows if int(row["index"]) not in used]
-    last = covered_eps[-1][0]
-    tail = [episode for episode in episodes if episode[0] > last]
+    tail = _play_all_tail(episodes, covered_eps, present)
     if leftover and tail:
         measured = [
             (

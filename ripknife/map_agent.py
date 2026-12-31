@@ -1136,7 +1136,7 @@ def _episode_numbers_in_library(model: TvDiscManifest) -> list[int]:
                 mapped.append(number)
     if any(number not in library for number in mapped):
         return []
-    return sorted(number for number in mapped if number in library)
+    return sorted(mapped)
 
 
 def _tv_map_skips_movie_feature(

@@ -237,6 +237,10 @@ def test_lookup_tv_continues_after_prior_episodes(
     ]
     assert "prior discs" in out.payload["instruction"]
     assert "split at" in out.payload["instruction"]
+    ctx = session.classify()
+    assert ctx.library_episode_sec == {}
+    assert session._tv_held.get(1) == 1
+    assert 7 not in session._tv_held
     reused = session.run(
         map_tools.TOOL_SUBMIT,
         {

@@ -758,6 +758,15 @@ def test_episode_assignment_splits_continuation_play_all_after_library() -> None
     assert [part["episode"] for part in assigned[0]["parts"]] == list(range(19, 27))
 
 
+def test_play_all_tail_keeps_uncovered_unused_before_the_window() -> None:
+    """A mid-catalog play-all must still offer earlier unused episodes to leftover titles."""
+    episodes = [(number, f"Story {number}", 24) for number in range(1, 9)]
+    covered = episodes[4:8]
+    present = {1: 1246, 2: 1246}
+    tail = media_match._play_all_tail(episodes, covered, present)
+    assert [episode[0] for episode in tail] == [3, 4]
+
+
 def test_episode_assignment_keeps_separate_titles_with_the_feature_mix() -> None:
     """A play-all does not replace episode titles that already have the mix."""
     surround = {

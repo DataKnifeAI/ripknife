@@ -199,6 +199,7 @@ class MapToolSession:
     env: Mapping[str, str] | None = None
     _ctx: media_match.MediaMatchContext | None = field(default=None, init=False, repr=False)
     _tv_catalog: list[tuple] = field(default_factory=list, init=False, repr=False)
+    _tv_held: dict[int, int] = field(default_factory=dict, init=False, repr=False)
 
     def classify(self) -> media_match.MediaMatchContext:
         if self._ctx is None:
@@ -346,7 +347,7 @@ class MapToolSession:
             number = tvmaze.episode_fields(episode)[0]
             if number not in unused_nums:
                 held.setdefault(number, 1)
-        ctx.library_episode_sec = held
+        self._tv_held = held
         assignment = media_match.episode_title_assignment(
             scan, episodes, held
         )
@@ -610,8 +611,8 @@ class MapToolSession:
             if action == "stop" and ctx.shape is media_match.DiscShape.TV and ctx.tv_episodes:
                 held = _stop_blocked_by_assignment(
                     self.scan_json,
-                    self._tv_catalog or ctx.tv_episodes,
-                    ctx.library_episode_sec,
+                    self._tv_catalog or list(ctx.tv_episodes or []),
+                    self._tv_held or ctx.library_episode_sec,
                 )
                 if held is not None:
                     return ToolOutcome(
@@ -642,8 +643,8 @@ class MapToolSession:
             assign_err = _assignment_error(
                 manifest,
                 scan,
-                self._tv_catalog or ctx.tv_episodes,
-                ctx.library_episode_sec,
+                self._tv_catalog or list(ctx.tv_episodes or []),
+                self._tv_held or ctx.library_episode_sec,
             )
             if assign_err:
                 return ToolOutcome(

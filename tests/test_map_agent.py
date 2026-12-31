@@ -800,13 +800,15 @@ def test_validated_manifest_rejects_episodes_already_in_library(
 ) -> None:
     """A fresh map may not renumber episodes the season folder already holds."""
     monkeypatch.setattr(
-        map_agent, "season_library_durations", lambda disc_id, season: {1: 1440, 2: 1440}
+        map_agent, "season_library_durations", lambda disc_id, season: {
+            number: 1440 for number in range(1, 7)
+        }
     )
     scan = {
         "disc_name": "Example Show - Disc 2",
         "titles": [
-            {"index": 1, "duration_sec": 1440},
-            {"index": 2, "duration_sec": 1440},
+            {"index": idx, "duration_sec": 1440, "size_bytes": idx * 1_000_000}
+            for idx in range(1, 7)
         ],
         "identification": {"feature_duration_sec": 1440},
     }
@@ -821,17 +823,12 @@ def test_validated_manifest_rejects_episodes_already_in_library(
         "output": {"season_dir": "Example Show/Season 1"},
         "tracks": [
             {
-                "slot": 1,
-                "makemkv_title": 1,
-                "episode": "01",
-                "title": "Story 1",
-            },
-            {
-                "slot": 2,
-                "makemkv_title": 2,
-                "episode": "02",
-                "title": "Story 2",
-            },
+                "slot": idx,
+                "makemkv_title": idx,
+                "episode": f"{idx:02d}",
+                "title": f"Story {idx}",
+            }
+            for idx in range(1, 7)
         ],
     }
     with pytest.raises(ValueError, match="already in the Season 1 library"):
