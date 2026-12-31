@@ -1111,19 +1111,21 @@ def _validated_manifest(
 
 
 def _library_lookup_id(model: TvDiscManifest, scan_name: str | None) -> str:
-    """Series identity for NAS/prior lookup: the scan slug, not LLM meta.id.
+    """Series identity for NAS/prior lookup: volume label, not LLM meta.id.
 
     The model may label a disc ``show-1995`` or the bare series slug. Priors and
-    the season folder are keyed from the volume label (``show-disc-5``), or
-    skip-if-exists matches 01-08 already on the share and closes the disc.
+    the season folder are keyed from ``series_prefix(slugify(scan_name))`` so
+    Disc 5 still sees Disc 1–4 files. ``meta.id`` is only used when there is no
+    scan name, and even then it is prefix-stripped.
     """
     from ripknife.watcher_util import slugify_disc_id
 
     if scan_name and scan_name.strip():
         slug = slugify_disc_id(scan_name)
         if slug:
-            return slug
-    return model.meta.id.strip()
+            return series_prefix(slug) or slug
+    ident = model.meta.id.strip()
+    return series_prefix(ident) or ident
 
 
 def _episode_numbers_in_library(

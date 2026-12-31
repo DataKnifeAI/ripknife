@@ -414,6 +414,7 @@ def test_lookup_tv_omits_assignment_when_catalog_is_already_on_nas(
     looked = session.run(map_tools.TOOL_TV, {"show": "Example Show"})
     assert looked.payload["count"] == 0
     assert "assignment" not in looked.payload
+    assert looked.payload.get("assignment_omitted") == "catalog_complete"
     assert "already on a prior disc" in looked.payload["instruction"]
 
 

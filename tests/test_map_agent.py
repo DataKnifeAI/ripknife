@@ -974,7 +974,7 @@ def test_validated_manifest_library_guard_uses_scan_slug_not_invented_id(
     }
     with pytest.raises(ValueError, match="already in the Season 1 library"):
         map_agent._validated_manifest(raw, "Example Show - Disc 5", scan)
-    assert seen == ["example-show-disc-5"]
+    assert seen == ["example-show"]
 
 
 def test_prior_titles_stay_inside_the_current_season(
