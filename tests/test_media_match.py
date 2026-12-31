@@ -710,6 +710,54 @@ def test_episode_assignment_splits_play_all_with_the_feature_mix() -> None:
     assert abs(cuts[2] - (4898 + 3027 + 3000)) < 5
 
 
+def test_episode_assignment_splits_continuation_play_all_after_library() -> None:
+    """A lossless play-all of 8 is 19-26 when 01-23 are already on the share."""
+    surround = [
+        {
+            "name": "DTS-HD MA",
+            "language": "jpn",
+            "codec": "DTS-HD Master Audio",
+            "channels": 6,
+        }
+    ]
+    stereo = [
+        {
+            "name": "DD",
+            "language": "eng",
+            "codec": "Dolby Digital",
+            "channels": 2,
+            "bitrate_kbps": 192,
+        }
+    ]
+    shorts = [
+        {
+            "index": idx,
+            "duration_sec": 1246,
+            "size_bytes": 450_000_000 + idx,
+            "audio": stereo,
+        }
+        for idx in (*range(6), *range(7, 12))
+    ]
+    scan = {
+        "titles": [
+            *shorts,
+            {
+                "index": 6,
+                "duration_sec": 9762,
+                "size_bytes": 43_961_579_520,
+                "audio": surround,
+            },
+        ],
+        "identification": {"feature_duration_sec": 9762},
+    }
+    episodes = [(number, f"Episode {number}", 24) for number in range(1, 27)]
+    present = {number: 1246 for number in range(1, 24)}
+    assigned = media_match.episode_title_assignment(scan, episodes, present)
+    assert len(assigned) == 1
+    assert assigned[0]["index"] == 6
+    assert [part["episode"] for part in assigned[0]["parts"]] == list(range(19, 27))
+
+
 def test_episode_assignment_keeps_separate_titles_with_the_feature_mix() -> None:
     """A play-all does not replace episode titles that already have the mix."""
     surround = {

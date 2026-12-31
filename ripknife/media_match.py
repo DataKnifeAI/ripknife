@@ -712,7 +712,15 @@ def episode_title_assignment(
     preferred = _play_all_with_better_mix(ordered_eps, kept, present)
     if preferred is not None:
         return preferred
-    return _assign_by_runtime(ordered_eps, measured, feat_idx, feature, present)
+    held = present or {}
+    leftover_eps = [episode for episode in ordered_eps if episode[0] not in held]
+    return _assign_by_runtime(
+        leftover_eps if len(leftover_eps) >= 2 else ordered_eps,
+        measured,
+        feat_idx,
+        feature,
+        present,
+    )
 
 
 def _titles_inside(
@@ -734,6 +742,32 @@ def _titles_inside(
     return covered
 
 
+def _play_all_episode_window(
+    duration_sec: int,
+    episodes: list[tuple[int, str, int]],
+    present: dict[int, int] | None,
+) -> list[tuple[int, str, int]] | None:
+    """Contiguous catalog span that fills this play-all.
+
+    Prefix matching would always take 01-N. A later disc whose play-all is
+    the unused tail (19-26 after 01-23 on the share) must win.
+    """
+    windows: list[list[tuple[int, str, int]]] = []
+    for start in range(len(episodes)):
+        span = _mixed_span_count(duration_sec, episodes[start:])
+        if span >= 2:
+            windows.append(episodes[start : start + span])
+    if not windows:
+        return None
+    held = present or {}
+
+    def score(window: list[tuple[int, str, int]]) -> tuple[int, int]:
+        new = sum(1 for episode in window if episode[0] not in held)
+        return (new, window[0][0])
+
+    return max(windows, key=score)
+
+
 def _play_all_with_better_mix(
     episodes: list[tuple[int, str, int]],
     rows: list[dict[str, Any]],
@@ -752,10 +786,9 @@ def _play_all_with_better_mix(
         key=lambda row: (int(row.get("duration_sec") or 0), -int(row["index"])),
     )
     duration = int(longest.get("duration_sec") or 0)
-    span = _mixed_span_count(duration, episodes)
-    if span < 2:
+    covered_eps = _play_all_episode_window(duration, episodes, present)
+    if covered_eps is None:
         return None
-    covered_eps = episodes[:span]
     copies = _titles_inside(duration, covered_eps, rows, int(longest["index"]))
     if copies:
         long_rank = _feature_audio_rank(longest)
@@ -767,7 +800,8 @@ def _play_all_with_better_mix(
     used = {int(longest["index"])} | {int(row["index"]) for row in copies}
     assigned = [_span_row(longest, covered_eps, copies)]
     leftover = [row for row in rows if int(row["index"]) not in used]
-    tail = episodes[span:]
+    last = covered_eps[-1][0]
+    tail = [episode for episode in episodes if episode[0] > last]
     if leftover and tail:
         measured = [
             (

@@ -198,6 +198,7 @@ class MapToolSession:
     used_episode_titles: UsedEpisodeTitles | None = None
     env: Mapping[str, str] | None = None
     _ctx: media_match.MediaMatchContext | None = field(default=None, init=False, repr=False)
+    _tv_catalog: list[tuple] = field(default_factory=list, init=False, repr=False)
 
     def classify(self) -> media_match.MediaMatchContext:
         if self._ctx is None:
@@ -325,6 +326,7 @@ class MapToolSession:
             )
         episodes = tvmaze.fetch_season_episode_names(query, season)
         unused = self._unused_episodes(episodes)
+        self._tv_catalog = list(episodes)
         ctx.tv_episodes = unused
         ctx.season = season
         listed = []
@@ -338,8 +340,15 @@ class MapToolSession:
         from ripknife.map_agent import season_library_durations
 
         ctx.library_episode_sec = season_library_durations(self.disc_id, season)
+        unused_nums = {tvmaze.episode_fields(episode)[0] for episode in unused}
+        held = dict(ctx.library_episode_sec)
+        for episode in episodes:
+            number = tvmaze.episode_fields(episode)[0]
+            if number not in unused_nums:
+                held.setdefault(number, 1)
+        ctx.library_episode_sec = held
         assignment = media_match.episode_title_assignment(
-            scan, unused, ctx.library_episode_sec
+            scan, episodes, held
         )
         if not episodes:
             instruction = (
@@ -600,7 +609,9 @@ class MapToolSession:
         if action != "write":
             if action == "stop" and ctx.shape is media_match.DiscShape.TV and ctx.tv_episodes:
                 held = _stop_blocked_by_assignment(
-                    self.scan_json, ctx.tv_episodes, ctx.library_episode_sec
+                    self.scan_json,
+                    self._tv_catalog or ctx.tv_episodes,
+                    ctx.library_episode_sec,
                 )
                 if held is not None:
                     return ToolOutcome(
@@ -629,7 +640,10 @@ class MapToolSession:
             except (OSError, TypeError, ValueError):
                 scan = {}
             assign_err = _assignment_error(
-                manifest, scan, ctx.tv_episodes, ctx.library_episode_sec
+                manifest,
+                scan,
+                self._tv_catalog or ctx.tv_episodes,
+                ctx.library_episode_sec,
             )
             if assign_err:
                 return ToolOutcome(
