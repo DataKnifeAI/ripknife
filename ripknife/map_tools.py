@@ -357,10 +357,23 @@ class MapToolSession:
                 "If empty, submit_map action=stop — do not invent Episode N."
             )
         elif not unused:
-            instruction = (
-                "Every catalog title is already on a prior disc of this season. "
-                "submit_map action=stop — do not reuse those titles."
+            theatrical = (
+                ctx.feature_duration_sec is not None
+                and ctx.feature_duration_sec >= media_match.MOVIE_FEATURE_MIN_SEC
             )
+            if theatrical:
+                ctx.shape = media_match.DiscShape.MOVIE
+                instruction = (
+                    "Every catalog title is already on a prior disc of this season. "
+                    "The leftover long title is a film on this Blu-ray set. "
+                    "Call lookup_movie next — do not submit_map stop and do not "
+                    "reuse episode numbers."
+                )
+            else:
+                instruction = (
+                    "Every catalog title is already on a prior disc of this season. "
+                    "submit_map action=stop — do not reuse those titles."
+                )
         elif assignment:
             instruction = (
                 "Map only these titles, in episode order. One episode is one "

@@ -377,7 +377,7 @@ def _tv_manifest(disc_id: str, disc_name: str, tracks: list[dict]) -> dict:
 def test_lookup_tv_omits_assignment_when_catalog_is_already_on_nas(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A complete season must not still hand the model a 19-26 play-all map."""
+    """A complete season on Disc N is the set's films, not another play-all."""
     monkeypatch.setattr(
         "ripknife.tvmaze.fetch_season_episode_names",
         lambda *_args, **_kwargs: [
@@ -387,6 +387,10 @@ def test_lookup_tv_omits_assignment_when_catalog_is_already_on_nas(
     monkeypatch.setattr(
         "ripknife.map_agent.season_library_durations",
         lambda *_a, **_k: {number: 1240 for number in range(1, 27)},
+    )
+    monkeypatch.setattr(
+        "ripknife.media_match.fetch_movie_hint",
+        lambda *_args, **_kwargs: None,
     )
     pending = tmp_path / "staging" / "pending"
     pending.mkdir(parents=True)
@@ -411,11 +415,61 @@ def test_lookup_tv_omits_assignment_when_catalog_is_already_on_nas(
         meta,
         used_episode_titles=lambda _did: {f"story {n}" for n in range(1, 27)},
     )
+    ctx = session.classify()
+    assert ctx.shape is media_match.DiscShape.MOVIE
+    looked = session.run(map_tools.TOOL_TV, {"show": "Example Show"})
+    assert looked.payload.get("ok") is False
+    assert "lookup_movie" in looked.payload.get("error", "")
+
+
+def test_lookup_tv_points_at_movie_when_season_is_already_ripped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A TV-shaped leftover feature after a complete catalog is still a film."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [
+            (number, f"Story {number}", 25) for number in range(1, 27)
+        ],
+    )
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "example-show-disc-5.scan.json"
+    meta = pending / "example-show-disc-5.meta.json"
+    scan.write_text(
+        json.dumps(
+            {
+                "disc_name": "Example Show - Disc 5",
+                "titles": [
+                    {"index": 2, "duration_sec": 9684, "size_bytes": 40_000_000_000},
+                ],
+                "identification": {"feature_duration_sec": 9684},
+            }
+        ),
+        encoding="utf-8",
+    )
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession(
+        "example-show-disc-5",
+        scan,
+        meta,
+        used_episode_titles=lambda _did: {f"story {n}" for n in range(1, 27)},
+    )
+    session.seed_context(
+        media_match.MediaMatchContext(
+            shape=media_match.DiscShape.TV,
+            label="Example Show - Disc 5",
+            feature_duration_sec=9684,
+            feature_title_index=2,
+            season=1,
+        )
+    )
     looked = session.run(map_tools.TOOL_TV, {"show": "Example Show"})
     assert looked.payload["count"] == 0
     assert "assignment" not in looked.payload
     assert looked.payload.get("assignment_omitted") == "catalog_complete"
-    assert "already on a prior disc" in looked.payload["instruction"]
+    assert "lookup_movie" in looked.payload["instruction"]
+    assert session.classify().shape is media_match.DiscShape.MOVIE
 
 
 def test_lookup_tv_rejects_stop_while_an_episode_is_assigned(

@@ -1368,6 +1368,31 @@ def clear_title_blocks_ambiguous(scan: dict[str, Any]) -> bool:
     return clear_identification_title(scan) is not None
 
 
+def _unused_tv_episode_numbers(
+    episodes: list[tuple],
+    disc_id: str,
+    season: int,
+) -> list[int]:
+    """Catalog episode numbers not yet in the NAS season folder.
+
+    A Disc N volume with a long title is a TV play-all only while episodes
+    remain. Once the season is on the share, that title is the set's films.
+    """
+    present: dict[int, int] = {}
+    try:
+        from ripknife.map_agent import season_library_durations
+
+        present = season_library_durations(disc_id, season)
+    except (OSError, TypeError, ValueError, ImportError):
+        present = {}
+    unused: list[int] = []
+    for episode in episodes:
+        number = tvmaze.episode_fields(episode)[0]
+        if number not in present and number not in unused:
+            unused.append(number)
+    return unused
+
+
 def build_media_match_context(
     scan_json: Path,
     meta_json: Path | None = None,
@@ -1463,7 +1488,9 @@ def build_media_match_context(
                 episodes = tvmaze.fetch_season_episode_names(query, season)
             except (OSError, TimeoutError, ValueError, TypeError):
                 episodes = []
-            if len(episodes) >= 6:
+            if len(episodes) >= 6 and _unused_tv_episode_numbers(
+                episodes, disc_id, season
+            ):
                 notes = [n for n in notes if not n.startswith("shape=")]
                 notes.insert(0, "shape=tv")
                 notes.append(f"tvmaze_episodes={len(episodes)}")
@@ -1477,6 +1504,8 @@ def build_media_match_context(
                     tv_episodes=episodes,
                     notes=notes,
                 )
+            if len(episodes) >= 6:
+                notes.append("tv_catalog_on_nas_keep_movie")
         ctx.movie_hint = hint
         if hint:
             notes.append(f"movie_hint={hint.display()} animated={hint.animated}")
