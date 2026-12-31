@@ -469,7 +469,7 @@ def test_lookup_tv_points_at_movie_when_season_is_already_ripped(
     assert "assignment" not in looked.payload
     assert looked.payload.get("assignment_omitted") == "catalog_complete"
     assert "lookup_movie" in looked.payload["instruction"]
-    assert session.classify().shape is media_match.DiscShape.MOVIE
+    assert session.classify().shape is media_match.DiscShape.TV
 
 
 def test_lookup_tv_rejects_stop_while_an_episode_is_assigned(
