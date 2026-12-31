@@ -1228,6 +1228,37 @@ def test_complete_library_does_not_demote_episode_play_all_disc(
     assert "tv_catalog_on_nas_keep_movie" not in ctx.notes
 
 
+def test_complete_library_does_not_demote_lone_play_all_disc(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """One multi-hour playlist with no extras stays TV after the season is ripped."""
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_args, **_kwargs: [
+            (number, f"Story {number}") for number in range(1, 27)
+        ],
+    )
+    monkeypatch.setattr(
+        "ripknife.media_match.fetch_movie_hint",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "ripknife.map_agent.season_library_durations",
+        lambda *_args, **_kwargs: {number: 1240 for number in range(1, 27)},
+    )
+    scan = _write_scan(
+        tmp_path / "neon-genesis-evangelion-disc-2.scan.json",
+        {
+            "disc_name": "Neon Genesis Evangelion - Disc 2",
+            "titles": [{"index": 0, "duration_sec": 10150}],
+            "identification": {"feature_duration_sec": 10150},
+        },
+    )
+    ctx = media_match.build_media_match_context(scan)
+    assert ctx.shape is media_match.DiscShape.TV
+    assert "tv_catalog_on_nas_keep_movie" not in ctx.notes
+
+
 def test_short_disc_one_film_stays_movie_despite_tvmaze(tmp_path: Path, monkeypatch) -> None:
     """A one-hour Disc 1 feature is not a season play-all even if TVMaze collides."""
     monkeypatch.setattr(

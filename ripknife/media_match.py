@@ -1415,7 +1415,17 @@ def leftover_disc_is_set_film(
         return False
     if cluster or feature_is_episode_play_all(scan, feature, cluster):
         return False
-    return has_movie_feature_outlier(scan, meta)
+    if not has_movie_feature_outlier(scan, meta):
+        return False
+    # A lone multi-hour playlist (season discs 1–4) is still TV, not the films.
+    feature_sec = feature or 0
+    others = [
+        int(row.get("duration_sec") or 0)
+        for row in title_rows(scan)
+        if isinstance(row, dict)
+        and abs(int(row.get("duration_sec") or 0) - feature_sec) > 60
+    ]
+    return bool(others)
 
 
 def build_media_match_context(

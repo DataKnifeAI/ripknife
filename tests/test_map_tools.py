@@ -401,6 +401,7 @@ def test_lookup_tv_omits_assignment_when_catalog_is_already_on_nas(
             {
                 "disc_name": "Example Show - Disc 5",
                 "titles": [
+                    {"index": 0, "duration_sec": 1612, "size_bytes": 1_400_000_000},
                     {"index": 2, "duration_sec": 9684, "size_bytes": 40_000_000_000},
                 ],
                 "identification": {"feature_duration_sec": 9684},
@@ -441,6 +442,7 @@ def test_lookup_tv_points_at_movie_when_season_is_already_ripped(
             {
                 "disc_name": "Example Show - Disc 5",
                 "titles": [
+                    {"index": 0, "duration_sec": 1612, "size_bytes": 1_400_000_000},
                     {"index": 2, "duration_sec": 9684, "size_bytes": 40_000_000_000},
                 ],
                 "identification": {"feature_duration_sec": 9684},
@@ -489,6 +491,7 @@ def test_lookup_movie_does_not_fail_open_when_catalog_fetch_raises(
             {
                 "disc_name": "Example Show - Disc 5",
                 "titles": [
+                    {"index": 0, "duration_sec": 1612, "size_bytes": 1_400_000_000},
                     {"index": 2, "duration_sec": 9684, "size_bytes": 40_000_000_000},
                 ],
                 "identification": {"feature_duration_sec": 9684},
