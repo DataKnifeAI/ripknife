@@ -1159,10 +1159,10 @@ def test_disc_play_all_with_tvmaze_hit_is_tv(tmp_path: Path, monkeypatch) -> Non
     ]
 
 
-def test_disc_n_stays_movie_when_season_already_on_nas(
+def test_disc_n_with_complete_library_stays_tv_without_movie_hint(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """Last disc of a TV Blu-ray set holds the films once the season is ripped."""
+    """NAS completeness must not reclassify every leftover Disc N as a movie."""
     monkeypatch.setattr(
         "ripknife.tvmaze.fetch_season_episode_names",
         lambda *_args, **_kwargs: [
@@ -1189,9 +1189,8 @@ def test_disc_n_stays_movie_when_season_already_on_nas(
         },
     )
     ctx = media_match.build_media_match_context(scan)
-    assert ctx.shape is media_match.DiscShape.MOVIE
-    assert ctx.required_kind == "movie"
-    assert "tv_catalog_on_nas_keep_movie" in ctx.notes
+    assert ctx.shape is media_match.DiscShape.TV
+    assert "tv_catalog_on_nas_keep_movie" not in ctx.notes
 
 
 def test_complete_library_does_not_demote_episode_play_all_disc(

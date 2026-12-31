@@ -1368,35 +1368,6 @@ def clear_title_blocks_ambiguous(scan: dict[str, Any]) -> bool:
     return clear_identification_title(scan) is not None
 
 
-def _unused_tv_episode_numbers(
-    episodes: list[tuple],
-    disc_id: str,
-    season: int,
-) -> list[int]:
-    """Catalog episode numbers not yet in the NAS season folder.
-
-    A Disc N volume with a long title is a TV play-all only while episodes
-    remain. Once the season is on the share, that title is the set's films.
-    """
-    # ImportError must propagate — swallowing it looks like an empty library
-    # and would flip a movie disc back into a TV play-all.
-    from ripknife.map_agent import season_library_durations
-
-    try:
-        present = season_library_durations(disc_id, season)
-    except (OSError, TypeError, ValueError):
-        present = {}
-    unused: list[int] = []
-    for episode in episodes:
-        try:
-            number = tvmaze.episode_fields(episode)[0]
-        except (TypeError, ValueError, IndexError):
-            continue
-        if number not in present and number not in unused:
-            unused.append(number)
-    return unused
-
-
 def leftover_disc_is_set_film(
     scan: dict[str, Any],
     meta: dict[str, Any] | None,
@@ -1524,29 +1495,19 @@ def build_media_match_context(
             except (OSError, TimeoutError, ValueError, TypeError):
                 episodes = []
             if len(episodes) >= 6:
-                unused = _unused_tv_episode_numbers(episodes, disc_id, season)
-                if unused or not leftover_disc_is_set_film(
-                    scan,
-                    meta,
-                    unused=unused,
-                    catalog_count=len(episodes),
-                    feature=feature,
-                    cluster=cluster,
-                ):
-                    notes = [n for n in notes if not n.startswith("shape=")]
-                    notes.insert(0, "shape=tv")
-                    notes.append(f"tvmaze_episodes={len(episodes)}")
-                    return MediaMatchContext(
-                        shape=DiscShape.TV,
-                        label=label,
-                        feature_duration_sec=feature,
-                        feature_title_index=feat_idx,
-                        episode_cluster=cluster,
-                        season=season,
-                        tv_episodes=episodes,
-                        notes=notes,
-                    )
-                notes.append("tv_catalog_on_nas_keep_movie")
+                notes = [n for n in notes if not n.startswith("shape=")]
+                notes.insert(0, "shape=tv")
+                notes.append(f"tvmaze_episodes={len(episodes)}")
+                return MediaMatchContext(
+                    shape=DiscShape.TV,
+                    label=label,
+                    feature_duration_sec=feature,
+                    feature_title_index=feat_idx,
+                    episode_cluster=cluster,
+                    season=season,
+                    tv_episodes=episodes,
+                    notes=notes,
+                )
         ctx.movie_hint = hint
         if hint:
             notes.append(f"movie_hint={hint.display()} animated={hint.animated}")

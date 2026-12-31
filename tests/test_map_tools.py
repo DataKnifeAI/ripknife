@@ -417,10 +417,11 @@ def test_lookup_tv_omits_assignment_when_catalog_is_already_on_nas(
         used_episode_titles=lambda _did: {f"story {n}" for n in range(1, 27)},
     )
     ctx = session.classify()
-    assert ctx.shape is media_match.DiscShape.MOVIE
+    assert ctx.shape is media_match.DiscShape.TV
     looked = session.run(map_tools.TOOL_TV, {"show": "Example Show"})
-    assert looked.payload.get("ok") is False
-    assert "lookup_movie" in looked.payload.get("error", "")
+    assert looked.payload.get("ok") is True
+    assert "assignment" not in looked.payload
+    assert "lookup_movie" in looked.payload.get("instruction", "")
 
 
 def test_lookup_tv_points_at_movie_when_season_is_already_ripped(
