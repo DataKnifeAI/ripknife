@@ -472,6 +472,46 @@ def test_lookup_tv_points_at_movie_when_season_is_already_ripped(
     assert session.classify().shape is media_match.DiscShape.TV
 
 
+def test_lookup_movie_does_not_fail_open_when_catalog_fetch_raises(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A TV-shaped disc stays TV if TVMaze raises — empty catalog is not complete."""
+    def _boom(*_args, **_kwargs):
+        raise OSError("tvmaze down")
+
+    monkeypatch.setattr("ripknife.tvmaze.fetch_season_episode_names", _boom)
+    pending = tmp_path / "staging" / "pending"
+    pending.mkdir(parents=True)
+    scan = pending / "example-show-disc-5.scan.json"
+    meta = pending / "example-show-disc-5.meta.json"
+    scan.write_text(
+        json.dumps(
+            {
+                "disc_name": "Example Show - Disc 5",
+                "titles": [
+                    {"index": 2, "duration_sec": 9684, "size_bytes": 40_000_000_000},
+                ],
+                "identification": {"feature_duration_sec": 9684},
+            }
+        ),
+        encoding="utf-8",
+    )
+    meta.write_text("{}", encoding="utf-8")
+    session = map_tools.MapToolSession("example-show-disc-5", scan, meta)
+    session.seed_context(
+        media_match.MediaMatchContext(
+            shape=media_match.DiscShape.TV,
+            label="Example Show - Disc 5",
+            feature_duration_sec=9684,
+            feature_title_index=2,
+            season=1,
+        )
+    )
+    looked = session.run(map_tools.TOOL_MOVIE, {"title_query": "Example Show"})
+    assert looked.payload.get("ok") is False
+    assert "catalog fetch failed" in looked.payload.get("error", "")
+
+
 def test_lookup_tv_rejects_stop_while_an_episode_is_assigned(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

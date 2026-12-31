@@ -1397,6 +1397,27 @@ def _unused_tv_episode_numbers(
     return unused
 
 
+def leftover_disc_is_set_film(
+    scan: dict[str, Any],
+    meta: dict[str, Any] | None,
+    *,
+    unused: list[int],
+    catalog_count: int,
+    feature: int | None,
+    cluster: tuple[int, ...],
+) -> bool:
+    """True when a complete season's leftover Disc N title is the set's films.
+
+    Catalog completeness alone is not enough: an episode play-all or cluster
+    on a later disc stays TV even if the NAS listing looks full.
+    """
+    if catalog_count < 6 or unused:
+        return False
+    if cluster or feature_is_episode_play_all(scan, feature, cluster):
+        return False
+    return has_movie_feature_outlier(scan, meta)
+
+
 def build_media_match_context(
     scan_json: Path,
     meta_json: Path | None = None,
@@ -1494,7 +1515,14 @@ def build_media_match_context(
                 episodes = []
             if len(episodes) >= 6:
                 unused = _unused_tv_episode_numbers(episodes, disc_id, season)
-                if unused:
+                if unused or not leftover_disc_is_set_film(
+                    scan,
+                    meta,
+                    unused=unused,
+                    catalog_count=len(episodes),
+                    feature=feature,
+                    cluster=cluster,
+                ):
                     notes = [n for n in notes if not n.startswith("shape=")]
                     notes.insert(0, "shape=tv")
                     notes.append(f"tvmaze_episodes={len(episodes)}")
