@@ -1017,6 +1017,29 @@ def test_find_similar_series_manifests_does_not_copy(
     assert list(ready.glob("*.yaml")) == []
 
 
+def test_find_similar_series_manifests_bare_slug_finds_disc_siblings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A bare series id still sees its own disc manifests — NGE disc 4 case.
+
+    The LLM labels the manifest with the identified slug (no -disc-N tail);
+    priors and the NAS numbering guard must still load for that id.
+    """
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    prior = done / "example-show-disc-2.yaml"
+    prior.write_text("kind: tv_disc\n", encoding="utf-8")
+    other = done / "other-show.yaml"
+    other.write_text("kind: tv_disc\n", encoding="utf-8")
+
+    hits = map_agent.find_similar_series_manifests(
+        "example-show", search_roots=[done]
+    )
+    assert prior in hits
+    assert other not in hits
+
+
 def test_prior_rows_keep_current_season_under_limit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

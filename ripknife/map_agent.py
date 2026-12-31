@@ -170,7 +170,7 @@ def find_similar_series_manifests(
 ) -> list[Path]:
     """Prior-season YAML for the same show. Never copy these — alert only."""
     prefix = series_prefix(disc_id)
-    if not prefix or prefix == disc_id.strip().lower():
+    if not prefix:
         return []
     roots = search_roots or [
         *config_search_dirs(),
