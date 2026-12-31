@@ -1090,12 +1090,10 @@ def _validated_manifest(
                 raise ValueError("; ".join(mix_errors))
         prior_titles = _prior_series_episode_titles(model.meta.id)
         if prior_titles:
-            reused = [
-                title
-                for title in _track_episode_titles(model)
-                if title.casefold() in prior_titles
-            ]
-            if reused:
+            names = _track_episode_titles(model)
+            reused = [title for title in names if title.casefold() in prior_titles]
+            new = [title for title in names if title.casefold() not in prior_titles]
+            if reused and not new:
                 sample = ", ".join(reused[:3])
                 raise ValueError(
                     "episode titles already used on a prior disc of this series "
@@ -1125,18 +1123,20 @@ def _episode_numbers_in_library(model: TvDiscManifest) -> list[int]:
     library = season_library_durations(model.meta.id, season)
     if not library:
         return []
-    numbers: list[int] = []
+    mapped: list[int] = []
     for track in model.tracks:
         if track.split is None:
             number = _episode_number(track.episode)
-            if number is not None and number in library and number not in numbers:
-                numbers.append(number)
+            if number is not None and number not in mapped:
+                mapped.append(number)
             continue
         for output in track.split.outputs:
             number = _episode_number(output.episode)
-            if number is not None and number in library and number not in numbers:
-                numbers.append(number)
-    return sorted(numbers)
+            if number is not None and number not in mapped:
+                mapped.append(number)
+    if any(number not in library for number in mapped):
+        return []
+    return sorted(mapped)
 
 
 def _tv_map_skips_movie_feature(

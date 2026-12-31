@@ -800,18 +800,17 @@ def test_validated_manifest_rejects_episodes_already_in_library(
 ) -> None:
     """A fresh map may not renumber episodes the season folder already holds."""
     monkeypatch.setattr(
-        map_agent, "season_library_durations", lambda disc_id, season: {1: 1440, 2: 1440}
+        map_agent, "season_library_durations", lambda disc_id, season: {
+            number: 1440 for number in range(1, 7)
+        }
     )
     scan = {
         "disc_name": "Example Show - Disc 2",
         "titles": [
-            {"index": 0, "duration_sec": 8640},
-            *[
-                {"index": idx, "duration_sec": 1440}
-                for idx in range(1, 7)
-            ],
+            {"index": idx, "duration_sec": 1440, "size_bytes": idx * 1_000_000}
+            for idx in range(1, 7)
         ],
-        "identification": {"feature_duration_sec": 8640},
+        "identification": {"feature_duration_sec": 1440},
     }
     raw = {
         "kind": "tv_disc",
@@ -876,6 +875,53 @@ def test_validated_manifest_allows_numbers_past_the_library(
         ],
     }
     model = map_agent._validated_manifest(raw, "Example Show - Disc 2", scan)
+    assert model.kind == "tv_disc"
+
+
+def test_validated_manifest_allows_library_overlap_when_new_episodes_exist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A play-all that repeats 19-23 may still deliver 24-26."""
+    monkeypatch.setattr(
+        map_agent,
+        "season_library_durations",
+        lambda disc_id, season: {number: 1246 for number in range(1, 24)},
+    )
+    monkeypatch.setattr(map_agent, "_prior_series_episode_titles", lambda _id: {
+        f"story {number}" for number in range(1, 24)
+    })
+    scan = {
+        "disc_name": "Example Show - Disc 4",
+        "titles": [
+            {"index": 0, "duration_sec": 1246},
+            {"index": 6, "duration_sec": 9762},
+        ],
+        "identification": {"feature_duration_sec": 9762},
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "example-show-disc-4",
+            "disc_name": "Example Show - Disc 4",
+            "show": "Example Show",
+            "season": 1,
+        },
+        "output": {"season_dir": "Example Show/Season 1"},
+        "tracks": [
+            {
+                "slot": 1,
+                "makemkv_title": 6,
+                "split": {
+                    "cuts": [1220.0, 2440.0, 3660.0, 4880.0, 6100.0, 7320.0, 8540.0],
+                    "outputs": [
+                        {"episode": f"{number:02d}", "title": f"Story {number}"}
+                        for number in range(19, 27)
+                    ],
+                },
+            }
+        ],
+    }
+    model = map_agent._validated_manifest(raw, "Example Show - Disc 4", scan)
     assert model.kind == "tv_disc"
 
 
