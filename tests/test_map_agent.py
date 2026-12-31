@@ -787,6 +787,98 @@ def test_validated_manifest_allows_skipping_tv_play_all() -> None:
     assert model.kind == "tv_disc"
 
 
+def test_trusted_titles_cover_a_continuation_run() -> None:
+    """A prior disc numbered 09-16 is trusted even though episode 1 is absent."""
+    rows = [(number, f"story {number}", False) for number in range(9, 17)]
+    assert map_agent._trusted_episode_titles(rows) == {
+        f"story {number}" for number in range(9, 17)
+    }
+
+
+def test_validated_manifest_rejects_episodes_already_in_library(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh map may not renumber episodes the season folder already holds."""
+    monkeypatch.setattr(
+        map_agent, "season_library_durations", lambda disc_id, season: {1: 1440, 2: 1440}
+    )
+    scan = {
+        "disc_name": "Example Show - Disc 2",
+        "titles": [
+            {"index": 0, "duration_sec": 8640},
+            *[
+                {"index": idx, "duration_sec": 1440}
+                for idx in range(1, 7)
+            ],
+        ],
+        "identification": {"feature_duration_sec": 8640},
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "example-show-disc-2",
+            "disc_name": "Example Show - Disc 2",
+            "show": "Example Show",
+            "season": 1,
+        },
+        "output": {"season_dir": "Example Show/Season 1"},
+        "tracks": [
+            {
+                "slot": idx,
+                "makemkv_title": idx,
+                "episode": f"{idx:02d}",
+                "title": f"Story {idx}",
+            }
+            for idx in range(1, 7)
+        ],
+    }
+    with pytest.raises(ValueError, match="already in the Season 1 library"):
+        map_agent._validated_manifest(raw, "Example Show - Disc 2", scan)
+
+
+def test_validated_manifest_allows_numbers_past_the_library(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Continuation numbering past the highest library episode stays valid."""
+    monkeypatch.setattr(
+        map_agent,
+        "season_library_durations",
+        lambda disc_id, season: {number: 1440 for number in range(1, 9)},
+    )
+    scan = {
+        "disc_name": "Example Show - Disc 2",
+        "titles": [
+            {"index": 0, "duration_sec": 8640},
+            *[
+                {"index": idx, "duration_sec": 1440}
+                for idx in range(1, 7)
+            ],
+        ],
+        "identification": {"feature_duration_sec": 8640},
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "example-show-disc-2",
+            "disc_name": "Example Show - Disc 2",
+            "show": "Example Show",
+            "season": 1,
+        },
+        "output": {"season_dir": "Example Show/Season 1"},
+        "tracks": [
+            {
+                "slot": idx,
+                "makemkv_title": idx,
+                "episode": f"{idx + 8:02d}",
+                "title": f"Story {idx + 8}",
+            }
+            for idx in range(1, 7)
+        ],
+    }
+    model = map_agent._validated_manifest(raw, "Example Show - Disc 2", scan)
+    assert model.kind == "tv_disc"
+
+
 def test_prior_titles_stay_inside_the_current_season(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
