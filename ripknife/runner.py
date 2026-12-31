@@ -665,6 +665,7 @@ def rip_tv_disc(
                             continue
                         interim = split_dir / f"part_{out_cfg.episode}.mkv"
                         shutil.move(str(interim), str(final))
+                        ffmpeg_ops.set_container_title(final, out_cfg.title)
                         dur = ffmpeg_ops.probe_duration(final)
                         label = f"{track_season(manifest, track)}x{out_cfg.episode}"
                         stats.episodes_written.append(label)
@@ -895,6 +896,7 @@ def rip_tv_disc(
                         chapter_end=track.extract_chapter.chapter_end,
                         on_progress=_on_extract_progress,
                     )
+                    ffmpeg_ops.set_container_title(final, track.title or "")
                     clear_rip_progress()
                     dur = ffmpeg_ops.probe_duration(final)
                     stats.episodes_written.append(f"{season}x{track.episode}")
@@ -955,6 +957,7 @@ def rip_tv_disc(
                 ripped = _postprocess_ripped(ripped, staging, manifest)
                 dur = ffmpeg_ops.probe_duration(ripped)
                 shutil.move(str(ripped), str(final))
+                ffmpeg_ops.set_container_title(final, title)
                 stats.episodes_written.append(f"{season}x{ep}")
                 logger.info("  %ss -> %s", dur, final.name)
                 if scan_result is not None:

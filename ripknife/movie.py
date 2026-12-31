@@ -321,6 +321,7 @@ def rip_movie(
             raise RuntimeError("Rip validation failed")
         ripped = _postprocess_ripped(ripped, staging, manifest)
         shutil.move(str(ripped), str(out_path))
+        ffmpeg_ops.set_container_title(out_path, manifest.meta.title)
         logger.info("  -> %s", out_path)
         log_progress(
             "RIP",
