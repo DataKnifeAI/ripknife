@@ -955,13 +955,26 @@ def _trusted_episode_titles(rows: list[tuple[int, str, bool]]) -> set[str]:
     """Titles from episode 1 up to the first gap or short extra.
 
     A later full file keeps a wrong number when earlier numbers were extras.
-    Those names must not block the real episodes.
+    Those names must not block the real episodes. A season continuation disc
+    (prior manifest numbered 09-16) has no episode 1 at all: when the walk from
+    1 yields nothing, trust the contiguous non-short run from the lowest number.
     """
     by_number: dict[int, list[tuple[str, bool]]] = {}
     for number, title, short in rows:
         by_number.setdefault(number, []).append((title, short))
+    if not by_number:
+        return set()
     trusted: set[str] = set()
     number = 1
+    while number in by_number:
+        group = by_number[number]
+        if all(short for _title, short in group):
+            break
+        trusted.update(title for title, short in group if not short)
+        number += 1
+    if trusted:
+        return trusted
+    number = min(by_number)
     while number in by_number:
         group = by_number[number]
         if all(short for _title, short in group):
@@ -1088,7 +1101,42 @@ def _validated_manifest(
                     "episode titles already used on a prior disc of this series "
                     f"({sample}); continue with new titles for this disc"
                 )
+        library_clash = _episode_numbers_in_library(model)
+        if library_clash:
+            sample = ", ".join(f"{number:02d}" for number in library_clash[:4])
+            raise ValueError(
+                f"episodes {sample} are already in the Season "
+                f"{model.meta.season} library folder; those files are earlier "
+                "discs — continue numbering after the highest existing episode"
+            )
     return model
+
+
+def _episode_numbers_in_library(model: TvDiscManifest) -> list[int]:
+    """Output episode numbers that already exist in the NAS season folder.
+
+    A fresh map never renumbers episodes a previous disc already delivered:
+    skip-if-exists would then match those files and silently drop this disc.
+    Resume flows do not pass through here — they replay the claimed manifest.
+    """
+    season = model.meta.season
+    if not isinstance(season, int) or isinstance(season, bool):
+        return []
+    library = season_library_durations(model.meta.id, season)
+    if not library:
+        return []
+    numbers: list[int] = []
+    for track in model.tracks:
+        if track.split is None:
+            number = _episode_number(track.episode)
+            if number is not None and number in library and number not in numbers:
+                numbers.append(number)
+            continue
+        for output in track.split.outputs:
+            number = _episode_number(output.episode)
+            if number is not None and number in library and number not in numbers:
+                numbers.append(number)
+    return sorted(numbers)
 
 
 def _tv_map_skips_movie_feature(
