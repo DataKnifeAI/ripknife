@@ -1088,7 +1088,7 @@ def _validated_manifest(
             ]
             if mix_errors:
                 raise ValueError("; ".join(mix_errors))
-        prior_titles = _prior_series_episode_titles(model.meta.id)
+        prior_titles = _prior_series_episode_titles(_library_lookup_id(model, scan_name))
         if prior_titles:
             names = _track_episode_titles(model)
             reused = [title for title in names if title.casefold() in prior_titles]
@@ -1099,7 +1099,7 @@ def _validated_manifest(
                     "episode titles already used on a prior disc of this series "
                     f"({sample}); continue with new titles for this disc"
                 )
-        library_clash = _episode_numbers_in_library(model)
+        library_clash = _episode_numbers_in_library(model, scan_name)
         if library_clash:
             sample = ", ".join(f"{number:02d}" for number in library_clash[:4])
             raise ValueError(
@@ -1110,17 +1110,37 @@ def _validated_manifest(
     return model
 
 
-def _episode_numbers_in_library(model: TvDiscManifest) -> list[int]:
+def _library_lookup_id(model: TvDiscManifest, scan_name: str | None) -> str:
+    """Series identity for NAS/prior lookup: the scan slug, not LLM meta.id.
+
+    The model may label a disc ``show-1995`` or the bare series slug. Priors and
+    the season folder are keyed from the volume label (``show-disc-5``), or
+    skip-if-exists matches 01-08 already on the share and closes the disc.
+    """
+    from ripknife.watcher_util import slugify_disc_id
+
+    if scan_name and scan_name.strip():
+        slug = slugify_disc_id(scan_name)
+        if slug:
+            return slug
+    return model.meta.id.strip()
+
+
+def _episode_numbers_in_library(
+    model: TvDiscManifest, scan_name: str | None = None
+) -> list[int]:
     """Output episode numbers that already exist in the NAS season folder.
 
     A fresh map never renumbers episodes a previous disc already delivered:
     skip-if-exists would then match those files and silently drop this disc.
     Resume flows do not pass through here — they replay the claimed manifest.
+    Lookup uses the scan disc slug so an invented ``meta.id`` cannot hide the
+    library.
     """
     season = model.meta.season
     if not isinstance(season, int) or isinstance(season, bool):
         return []
-    library = season_library_durations(model.meta.id, season)
+    library = season_library_durations(_library_lookup_id(model, scan_name), season)
     if not library:
         return []
     mapped: list[int] = []

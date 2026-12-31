@@ -395,7 +395,7 @@ class MapToolSession:
             "count": len(listed),
             "instruction": instruction,
         }
-        if assignment:
+        if assignment and unused:
             payload["assignment"] = assignment
         return ToolOutcome(payload)
 
