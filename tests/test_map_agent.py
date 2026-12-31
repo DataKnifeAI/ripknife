@@ -925,6 +925,58 @@ def test_validated_manifest_allows_library_overlap_when_new_episodes_exist(
     assert model.kind == "tv_disc"
 
 
+def test_validated_manifest_library_guard_uses_scan_slug_not_invented_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LLM meta.id neon-genesis-evangelion-1995 must not hide the NAS library.
+
+    Priors and season_library_durations key off the scan disc slug, not the
+    invented year suffix, or skip-if-exists closes Disc 5 as already_ripped.
+    """
+    seen: list[str] = []
+
+    def fake_library(disc_id: str, season: int) -> dict[int, int]:
+        seen.append(disc_id)
+        return {number: 1240 for number in range(1, 27)}
+
+    monkeypatch.setattr(map_agent, "season_library_durations", fake_library)
+    monkeypatch.setattr(map_agent, "_prior_series_episode_titles", lambda _id: set())
+    scan = {
+        "disc_name": "Example Show - Disc 5",
+        "titles": [
+            {"index": 2, "duration_sec": 9684, "size_bytes": 40_000_000_000},
+            {"index": 0, "duration_sec": 1612, "size_bytes": 1_400_000_000},
+        ],
+        "identification": {"feature_duration_sec": 9684},
+    }
+    raw = {
+        "kind": "tv_disc",
+        "meta": {
+            "id": "example-show-1995",
+            "disc_name": "Example Show - Disc 5",
+            "show": "Example Show",
+            "season": 1,
+        },
+        "output": {"season_dir": "Example Show/Season 1"},
+        "tracks": [
+            {
+                "slot": 1,
+                "makemkv_title": 2,
+                "split": {
+                    "cuts": [1220.0, 2440.0, 3660.0, 4880.0, 6100.0, 7320.0, 8540.0],
+                    "outputs": [
+                        {"episode": f"{number:02d}", "title": f"Story {number}"}
+                        for number in range(1, 9)
+                    ],
+                },
+            }
+        ],
+    }
+    with pytest.raises(ValueError, match="already in the Season 1 library"):
+        map_agent._validated_manifest(raw, "Example Show - Disc 5", scan)
+    assert seen == ["example-show"]
+
+
 def test_prior_titles_stay_inside_the_current_season(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

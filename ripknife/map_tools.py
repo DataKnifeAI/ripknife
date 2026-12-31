@@ -395,7 +395,9 @@ class MapToolSession:
             "count": len(listed),
             "instruction": instruction,
         }
-        if assignment:
+        if not unused:
+            payload["assignment_omitted"] = "catalog_complete"
+        if assignment and unused:
             payload["assignment"] = assignment
         return ToolOutcome(payload)
 
