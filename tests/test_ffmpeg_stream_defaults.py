@@ -232,13 +232,42 @@ def test_extract_disc_still_samples_partial_mkv(
         written.append(Path(cmd[-1]))
         return Proc()
 
+    offsets: list[int] = []
+
+    def fake_extract(path: Path, offset_sec: int = 15, **_k: object) -> bytes:
+        offsets.append(offset_sec)
+        return b"\xff\xd8\xff\xd9" if path.suffix == ".mkv" else b""
+
     monkeypatch.setattr("ripknife.ffmpeg_ops.subprocess.Popen", fake_popen)
-    monkeypatch.setattr(
-        "ripknife.ffmpeg_ops.extract_still",
-        lambda path, **_k: b"\xff\xd8\xff\xd9" if path.suffix == ".mkv" else b"",
-    )
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", fake_extract)
     jpeg = extract_disc_still("dev:/dev/sr0", 5, staging=tmp_path / "s", min_bytes=1, wait_sec=2)
     assert jpeg == b"\xff\xd8\xff\xd9"
+    assert offsets[:1] == [90]
+
+
+def test_write_hour_stills_skips_extras(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife.ffmpeg_ops import write_hour_stills
+
+    called: list[int] = []
+
+    def fake_extract(device: str, title_index: int, **_k: object) -> bytes:
+        called.append(title_index)
+        return b"\xff\xd8\xff\xd9"
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_disc_still", fake_extract)
+    dest = tmp_path / "stills"
+    titles = [
+        {"index": 0, "duration_sec": 2637},
+        {"index": 5, "duration_sec": 340},
+        {"index": 6, "duration_sec": 2608},
+    ]
+    written = write_hour_stills("dev:/dev/sr0", titles, dest)
+    assert called == [0, 6]
+    assert (dest / "0.jpg").read_bytes() == b"\xff\xd8\xff\xd9"
+    assert (dest / "6.jpg").is_file()
+    assert 5 not in written
 
 
 def test_extract_disc_still_timeout_returns_empty(

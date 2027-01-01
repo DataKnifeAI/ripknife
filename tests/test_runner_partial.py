@@ -13,6 +13,11 @@ from ripknife.models import TvDiscManifest
 from ripknife.runner import RipSessionStats, SlotFailure, TvRipResult, rip_tv_disc
 
 
+@pytest.fixture(autouse=True)
+def _no_disc_still_sample(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_disc_still", lambda *_a, **_k: b"")
+
+
 def _patch_rip_progress_io(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("ripknife.runner.clear_rip_progress", lambda: None)
     monkeypatch.setattr("ripknife.runner.write_rip_progress", lambda *a, **k: None)

@@ -106,7 +106,7 @@ def extract_disc_still(
     title_index: int,
     *,
     staging: Path | None = None,
-    wait_sec: float = 60,
+    wait_sec: float = 90,
     min_bytes: int = 8_000_000,
 ) -> bytes:
     """JPEG from a short MakeMKV sample of a disc title. Empty if it cannot sample."""
@@ -146,13 +146,17 @@ def extract_disc_still(
                 except OSError:
                     size = 0
                 if size >= min_bytes:
-                    jpeg = extract_still(mkv, offset_sec=15)
+                    jpeg = extract_still(mkv, offset_sec=90)
+                    if not jpeg:
+                        jpeg = extract_still(mkv, offset_sec=15)
                     if jpeg:
                         break
             if proc.poll() is not None:
                 mkv = _largest_mkv(staging)
                 if mkv is not None and not jpeg:
-                    jpeg = extract_still(mkv, offset_sec=15)
+                    jpeg = extract_still(mkv, offset_sec=90)
+                    if not jpeg:
+                        jpeg = extract_still(mkv, offset_sec=15)
                 break
             time.sleep(0.2)
         return jpeg
@@ -192,6 +196,39 @@ def _largest_mkv(staging: Path) -> Path | None:
 
     found.sort(key=size_of, reverse=True)
     return found[0]
+
+
+_HOUR_STILL_MIN_SEC = 20 * 60
+
+
+def write_hour_stills(
+    device: str,
+    titles: list[dict],
+    dest_dir: Path,
+) -> dict[int, Path]:
+    """JPEG sidecars for episode-length titles. Skips extras under 20 minutes."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    written: dict[int, Path] = {}
+    for row in titles:
+        if not isinstance(row, dict) or "index" not in row:
+            continue
+        try:
+            idx = int(row["index"])
+            dur = int(row.get("duration_sec") or 0)
+        except (TypeError, ValueError):
+            continue
+        if dur < _HOUR_STILL_MIN_SEC:
+            continue
+        dest = dest_dir / f"{idx}.jpg"
+        if dest.is_file() and dest.stat().st_size >= 4:
+            written[idx] = dest
+            continue
+        jpeg = extract_disc_still(device, idx)
+        if not jpeg:
+            continue
+        dest.write_bytes(jpeg)
+        written[idx] = dest
+    return written
 
 
 def _probe_streams(path: Path) -> list[dict]:

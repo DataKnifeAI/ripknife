@@ -568,6 +568,107 @@ def _assignment_row(
     }
 
 
+def overlay_still_identities(
+    assigned: list[dict[str, Any]],
+    still_ids: dict[int, int],
+    episodes: list[tuple],
+) -> list[dict[str, Any]]:
+    """Move a title onto the episode its still matched. Drop the old holder."""
+    from ripknife.tvmaze import episode_fields
+
+    if not still_ids:
+        return assigned
+    names: dict[int, tuple[str, int]] = {}
+    for episode in episodes:
+        number, name, runtime = episode_fields(episode)
+        names[number] = (name, int(runtime or 0))
+    claimed_eps = set(still_ids.values())
+    claimed_idx = set(still_ids)
+    out: list[dict[str, Any]] = []
+    by_index: dict[int, dict[str, Any]] = {}
+    for row in assigned:
+        try:
+            idx = int(row["index"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        by_index[idx] = row
+        ep = int(row.get("episode") or 0)
+        if idx in claimed_idx or ep in claimed_eps:
+            continue
+        out.append(row)
+    for idx, number in still_ids.items():
+        meta = names.get(number)
+        if meta is None:
+            continue
+        name, runtime = meta
+        prior = by_index.get(idx)
+        duration = int(prior["duration_sec"]) if prior else 0
+        out.append(_assignment_row(idx, duration, [(number, name, runtime)]))
+    out.sort(key=lambda row: int(row["index"]))
+    return out
+
+
+def still_ids_for_unused(
+    stills_dir: Path,
+    unused: list[tuple],
+    *,
+    verify: Any | None = None,
+    assigned: list[dict[str, Any]] | None = None,
+) -> dict[int, int]:
+    """Title index → episode number when exactly one still keeps that unused name."""
+    from ripknife.tvmaze import episode_fields
+
+    if verify is None:
+        from ripknife import llm
+
+        if not str(__import__("os").environ.get("OPENROUTER_API_KEY") or "").strip():
+            return {}
+        verify = llm.verify_episode_still
+    if not stills_dir.is_dir():
+        return {}
+    unused_nums = {episode_fields(episode)[0] for episode in unused}
+    locked: dict[int, int] = {}
+    for row in assigned or []:
+        try:
+            idx = int(row["index"])
+            ep = int(row.get("episode") or 0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if ep in unused_nums:
+            locked[idx] = ep
+    stills: dict[int, bytes] = {}
+    for path in stills_dir.glob("*.jpg"):
+        if not path.stem.isdigit():
+            continue
+        try:
+            jpeg = path.read_bytes()
+        except OSError:
+            continue
+        if len(jpeg) < 4 or jpeg[:2] != b"\xff\xd8":
+            continue
+        stills[int(path.stem)] = jpeg
+    found: dict[int, int] = {}
+
+    def _keep(name: str, jpeg: bytes) -> bool:
+        try:
+            return verify(name, jpeg) == "keep"
+        except (OSError, TimeoutError, ValueError, TypeError):
+            return False
+
+    for episode in unused:
+        number, name, _runtime = episode_fields(episode)
+        hits = [
+            idx
+            for idx, jpeg in stills.items()
+            if idx not in found
+            and locked.get(idx, number) == number
+            and _keep(name, jpeg)
+        ]
+        if len(hits) == 1:
+            found[hits[0]] = number
+    return found
+
+
 def _mixed_span_count(
     duration_sec: int,
     episodes: list[tuple[int, str, int]],
