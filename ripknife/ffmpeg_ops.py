@@ -90,7 +90,10 @@ def extract_still(path: Path, *, offset_sec: int = STILL_OFFSET_SEC) -> bytes:
         "pipe:1",
     ]
     log_debug("$ %s", " ".join(cmd))
-    proc = subprocess.run(cmd, capture_output=True, check=False)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, check=False)
+    except FileNotFoundError:
+        return b""
     if proc.returncode != 0 or not proc.stdout:
         return b""
     return bytes(proc.stdout)

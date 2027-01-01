@@ -187,3 +187,18 @@ def test_extract_still_seeks_ninety_seconds(
     assert "-ss" in calls[0]
     assert "90" in calls[0]
     assert str(dest) in calls[0]
+
+
+def test_extract_still_missing_ffmpeg_returns_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife.ffmpeg_ops import extract_still
+
+    dest = tmp_path / "ep.mkv"
+    dest.write_bytes(b"x")
+
+    def boom(*_a: object, **_k: object):
+        raise FileNotFoundError("ffmpeg")
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.subprocess.run", boom)
+    assert extract_still(dest) == b""
