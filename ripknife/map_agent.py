@@ -914,6 +914,21 @@ def season_library_durations(disc_id: str, season: int) -> dict[int, int]:
     return found
 
 
+def this_disc_episode_numbers(disc_id: str) -> set[int]:
+    """Episode numbers last mapped for this disc id (done/ready/failed YAML)."""
+    nums: set[int] = set()
+    needle = disc_id.strip()
+    if not needle:
+        return nums
+    for root in (READY_DIR, ROOT / "staging" / "done", ROOT / "staging" / "failed"):
+        path = root / f"{needle}.yaml"
+        if not path.is_file():
+            continue
+        rows, _plain = _episode_rows_from_yaml(path)
+        nums.update(number for number, _title, _short in rows)
+    return nums
+
+
 def _episode_rows_from_yaml(
     path: Path,
 ) -> tuple[list[tuple[int, str, bool]], set[str]]:

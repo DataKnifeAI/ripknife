@@ -1070,6 +1070,34 @@ def test_assignment_uses_later_window_when_holes_are_gappy() -> None:
     assert [item["episode"] for item in assigned] == [19, 20, 21, 22, 23]
 
 
+def test_assignment_prefers_this_disc_window_when_gappy() -> None:
+    """Disc 3 in the tray maps 13-18, not the later 18-23 remake window."""
+    surround = {
+        "name": "DD",
+        "language": "eng",
+        "codec": "Dolby Digital",
+        "channels": 6,
+        "bitrate_kbps": 640,
+    }
+    scan = {
+        "titles": [
+            {"index": 1, "duration_sec": 2646, "size_bytes": 10, "audio": [surround]},
+            {"index": 2, "duration_sec": 2646, "size_bytes": 11, "audio": [surround]},
+            {"index": 3, "duration_sec": 2637, "size_bytes": 12, "audio": [surround]},
+            {"index": 4, "duration_sec": 2637, "size_bytes": 13, "audio": [surround]},
+            {"index": 5, "duration_sec": 2645, "size_bytes": 14, "audio": [surround]},
+            {"index": 6, "duration_sec": 2636, "size_bytes": 15, "audio": [surround]},
+        ],
+        "identification": {"feature_duration_sec": 2646},
+    }
+    episodes = [(number, f"Story {number}", 60) for number in range(1, 24)]
+    present = {number: 2640 for number in list(range(1, 10)) + list(range(11, 18)) + [21]}
+    assigned = media_match.episode_title_assignment(
+        scan, episodes, present, preferred_nums=set(range(13, 19))
+    )
+    assert [item["episode"] for item in assigned] == [13, 14, 15, 16, 17, 18]
+
+
 def test_classify_underscore_season_play_all_is_tv() -> None:
     """``Fringe_Season_1`` is one regex word; the long title is a play-all."""
     data = {

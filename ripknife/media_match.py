@@ -663,6 +663,7 @@ def episode_title_assignment(
     scan: dict[str, Any],
     episodes: list[tuple],
     present: dict[int, int] | None = None,
+    preferred_nums: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Pair episode-length titles with catalog episodes.
 
@@ -722,9 +723,17 @@ def episode_title_assignment(
     nums = [episode[0] for episode in leftover_eps]
     gappy = bool(nums) and nums != list(range(nums[0], nums[0] + len(nums)))
     if gappy:
-        window = _best_single_window(ordered_eps, len(hour_titles), held)
+        window = _best_single_window(
+            ordered_eps, len(hour_titles), held, preferred=preferred_nums
+        )
         if window is not None:
             leftover_eps = window
+            if preferred_nums:
+                pinned = _assign_by_runtime(
+                    leftover_eps, measured, feat_idx, feature, None
+                )
+                if pinned:
+                    return pinned
     assigned = _assign_by_runtime(
         leftover_eps if leftover_eps else ordered_eps,
         measured,
@@ -786,22 +795,30 @@ def _best_single_window(
     episodes: list[tuple[int, str, int]],
     count: int,
     present: dict[int, int] | None,
+    preferred: set[int] | None = None,
 ) -> list[tuple[int, str, int]] | None:
     """Contiguous catalog span of ``count`` slots with the most unused numbers.
 
     Later starts win a tie so a remake disc maps 19-23, not 10 plus 18-20.
+    When ``preferred`` is this disc's prior episode numbers, that window wins
+    even if a later disc has more missing files.
     """
     if count < 2 or len(episodes) < count:
         return None
     held = present or {}
+    want = preferred or set()
     windows = [episodes[start : start + count] for start in range(len(episodes) - count + 1)]
 
-    def score(window: list[tuple[int, str, int]]) -> tuple[int, int]:
-        new = sum(1 for episode in window if episode[0] not in held)
-        return (new, window[0][0])
+    def score(window: list[tuple[int, str, int]]) -> tuple[int, int, int]:
+        nums = [episode[0] for episode in window]
+        overlap = sum(1 for number in nums if number in want)
+        new = sum(1 for number in nums if number not in held)
+        return (overlap, new, nums[0])
 
     best = max(windows, key=score)
-    if score(best)[0] < 1:
+    if score(best)[1] < 1 and not want:
+        return None
+    if score(best)[1] < 1 and score(best)[0] < 1:
         return None
     return best
 
