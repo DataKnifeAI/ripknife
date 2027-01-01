@@ -47,7 +47,7 @@ MAP_HTTP_TIMEOUT_SEC = 120
 MAP_MAX_TOKENS = 2048
 MAP_ACTIONS = ("write", "stop", "ambiguous")
 # Tool-calling map loop: classify → catalog → submit (with validation retries).
-MAP_TOOL_MAX_ROUNDS = 8
+MAP_TOOL_MAX_ROUNDS = 12
 MAP_TOOL_ROUND_TIMEOUT_SEC = 90
 # OpenRouter 429: cool down and retry before the map call fails the insert.
 # attempts = initial try + retries (4 → up to 3 sleeps).
@@ -224,7 +224,7 @@ def verify_episode_still(
         opener=opener,
     )
     if action == STOP:
-        return "keep"
+        return "discard"
     return action
 
 
@@ -558,7 +558,7 @@ def _decide(
     body = {
         "model": resolve_model(env, call=call),
         "temperature": 0,
-        "max_tokens": 128,
+        "max_tokens": 256 if image else 128,
         "reasoning": {"effort": "none"},
         "response_format": _schema(actions),
         "messages": [
