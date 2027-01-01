@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -238,3 +239,30 @@ def test_extract_disc_still_samples_partial_mkv(
     )
     jpeg = extract_disc_still("dev:/dev/sr0", 5, staging=tmp_path / "s", min_bytes=1, wait_sec=2)
     assert jpeg == b"\xff\xd8\xff\xd9"
+
+
+def test_extract_disc_still_timeout_returns_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife.ffmpeg_ops import extract_disc_still
+
+    class Proc:
+        def poll(self) -> None:
+            return None
+
+        def terminate(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            raise subprocess.TimeoutExpired(cmd="makemkvcon", timeout=timeout or 0)
+
+        def kill(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.subprocess.Popen", lambda *_a, **_k: Proc()
+    )
+    assert (
+        extract_disc_still("dev:/dev/sr0", 5, staging=tmp_path / "s", min_bytes=1, wait_sec=0.1)
+        == b""
+    )

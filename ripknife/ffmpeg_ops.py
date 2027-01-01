@@ -153,7 +153,10 @@ def extract_disc_still(
                 proc.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                proc.wait(timeout=5)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
         mkv = _largest_mkv(staging)
         jpeg = b""
         if mkv is not None:
@@ -161,7 +164,7 @@ def extract_disc_still(
             if not jpeg:
                 jpeg = extract_still(mkv, offset_sec=15)
         return jpeg
-    except (OSError, TimeoutError, ValueError, TypeError):
+    except (OSError, TimeoutError, ValueError, TypeError, subprocess.SubprocessError):
         return b""
     finally:
         if proc.poll() is None:
