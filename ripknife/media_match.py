@@ -714,13 +714,27 @@ def episode_title_assignment(
         return preferred
     held = present or {}
     leftover_eps = [episode for episode in ordered_eps if episode[0] not in held]
-    return _assign_by_runtime(
-        leftover_eps if len(leftover_eps) >= 2 else ordered_eps,
+    hour_titles = [
+        item
+        for item in measured
+        if any(_match_cost(item[1], int(episode[2])) is not None for episode in ordered_eps)
+    ]
+    nums = [episode[0] for episode in leftover_eps]
+    gappy = bool(nums) and nums != list(range(nums[0], nums[0] + len(nums)))
+    if gappy:
+        window = _best_single_window(ordered_eps, len(hour_titles), held)
+        if window is not None:
+            leftover_eps = window
+    assigned = _assign_by_runtime(
+        leftover_eps if leftover_eps else ordered_eps,
         measured,
         feat_idx,
         feature,
         present,
     )
+    if assigned:
+        return assigned
+    return _assign_by_runtime(ordered_eps, measured, feat_idx, feature, present)
 
 
 def _titles_inside(
@@ -766,6 +780,30 @@ def _play_all_episode_window(
         return (new, window[0][0])
 
     return max(windows, key=score)
+
+
+def _best_single_window(
+    episodes: list[tuple[int, str, int]],
+    count: int,
+    present: dict[int, int] | None,
+) -> list[tuple[int, str, int]] | None:
+    """Contiguous catalog span of ``count`` slots with the most unused numbers.
+
+    Later starts win a tie so a remake disc maps 19-23, not 10 plus 18-20.
+    """
+    if count < 2 or len(episodes) < count:
+        return None
+    held = present or {}
+    windows = [episodes[start : start + count] for start in range(len(episodes) - count + 1)]
+
+    def score(window: list[tuple[int, str, int]]) -> tuple[int, int]:
+        new = sum(1 for episode in window if episode[0] not in held)
+        return (new, window[0][0])
+
+    best = max(windows, key=score)
+    if score(best)[0] < 1:
+        return None
+    return best
 
 
 def _play_all_tail(

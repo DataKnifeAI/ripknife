@@ -1044,6 +1044,32 @@ def test_episode_assignment_keeps_same_length_episodes() -> None:
     ]
 
 
+def test_assignment_uses_later_window_when_holes_are_gappy() -> None:
+    """Five hour titles with 10 and 18 also missing still map 19-23, not 10+18."""
+    surround = {
+        "name": "DD",
+        "language": "eng",
+        "codec": "Dolby Digital",
+        "channels": 6,
+        "bitrate_kbps": 640,
+    }
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2630, "size_bytes": 10, "audio": [surround]},
+            {"index": 1, "duration_sec": 2637, "size_bytes": 11, "audio": [surround]},
+            {"index": 4, "duration_sec": 2637, "size_bytes": 12, "audio": [surround]},
+            {"index": 5, "duration_sec": 2636, "size_bytes": 13, "audio": [surround]},
+            {"index": 6, "duration_sec": 2636, "size_bytes": 14, "audio": [surround]},
+            {"index": 8, "duration_sec": 1609, "size_bytes": 2, "audio": [surround]},
+        ],
+        "identification": {"feature_duration_sec": 2637},
+    }
+    episodes = [(number, f"Story {number}", 60) for number in range(1, 24)]
+    present = {number: 2630 for number in list(range(1, 10)) + list(range(11, 18)) + [21]}
+    assigned = media_match.episode_title_assignment(scan, episodes, present)
+    assert [item["episode"] for item in assigned] == [19, 20, 21, 22, 23]
+
+
 def test_classify_underscore_season_play_all_is_tv() -> None:
     """``Fringe_Season_1`` is one regex word; the long title is a play-all."""
     data = {
