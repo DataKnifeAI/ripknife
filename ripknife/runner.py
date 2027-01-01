@@ -97,6 +97,7 @@ class RipSessionStats:
     nas_skipped: int = 0
     nas_dest: str = ""  # last NAS destination dir (for the COPY summary line)
     ejected: bool | None = None  # None = not attempted
+    still_discards: int = 0
 
 
 @dataclass
@@ -111,6 +112,32 @@ class TvRipResult:
     @property
     def had_failures(self) -> bool:
         return bool(self.stats.failed_slots)
+
+
+_HOUR_MIN_SEC = 20 * 60
+_DURATION_SLACK_SEC = 30
+
+
+def next_same_duration_title(
+    titles: dict[int, object],
+    current: int,
+    skip: set[int],
+) -> int | None:
+    """Next hour-length playlist in the same duration cluster. None if none left."""
+    cur = titles.get(current)
+    cur_sec = int(getattr(cur, "duration_sec", 0) or 0)
+    if cur is None or cur_sec < _HOUR_MIN_SEC:
+        return None
+    for idx in sorted(titles):
+        if idx == current or idx in skip:
+            continue
+        info = titles[idx]
+        sec = int(getattr(info, "duration_sec", 0) or 0)
+        if sec < _HOUR_MIN_SEC:
+            continue
+        if abs(sec - cur_sec) <= _DURATION_SLACK_SEC:
+            return idx
+    return None
 
 
 def _filename_component(value: str) -> str:
@@ -363,15 +390,21 @@ def confirm_still_or_quarantine(
     show_dir: Path | None,
     disc_id: str | None = None,
     makemkv_title: int | None = None,
+    extra_offsets: tuple[int, ...] = (),
 ) -> bool:
     """True to copy. False after a still mismatch (file moved off Season N).
 
     ``show_dir`` is manifest ``nas.share`` (``Shows/<Show>`` or ``Anime/<Show>``).
     Quarantine is ``<show>/_rerip-still-mismatch/``.
     """
-    jpeg = ffmpeg_ops.extract_still(final)
-    action = llm.verify_episode_still(label, jpeg)
-    if action != "discard":
+    checks: list[bytes] = [ffmpeg_ops.extract_still(final)]
+    for offset in extra_offsets:
+        checks.append(ffmpeg_ops.extract_still(final, offset_sec=offset))
+    for jpeg in checks:
+        action = llm.verify_episode_still(label, jpeg)
+        if action == "discard":
+            break
+    else:
         return True
     logger.warning("still mismatch discard %s (%s)", final.name, label)
     if disc_id is not None and makemkv_title is not None:
@@ -998,37 +1031,77 @@ def rip_tv_disc(
             )
 
             def _rip_direct_slot() -> None:
-                ripped = _rip_title_with_retry(
-                    manifest, track.makemkv_title, staging, monitor, retry_cfg
-                )
-                ripped = _postprocess_ripped(ripped, staging, manifest)
-                dur = ffmpeg_ops.probe_duration(ripped)
-                shutil.move(str(ripped), str(final))
-                ffmpeg_ops.set_container_title(final, title)
-                if confirm_still_or_quarantine(
-                    final,
-                    title,
-                    nas_share,
-                    disc_id=manifest.meta.id,
-                    makemkv_title=track.makemkv_title,
-                ):
-                    stats.episodes_written.append(f"{season}x{ep}")
-                    logger.info("  %ss -> %s", dur, final.name)
-                    if scan_result is not None:
-                        _verify_track_or_raise(
-                            scan_result,
-                            track,
-                            outputs,
-                            skip_paths=resume_skip,
+                from ripknife.map_agent import still_rejected_titles
+
+                idx = track.makemkv_title
+                reserved = {
+                    other.makemkv_title
+                    for other in manifest.tracks
+                    if other.makemkv_title != track.makemkv_title
+                }
+                tried = set(reserved)
+                tried.update(still_rejected_titles(manifest.meta.id))
+                titles = dict(scan_result.titles) if scan_result is not None else {}
+                if idx in tried:
+                    nxt = next_same_duration_title(titles, idx, tried)
+                    if nxt is None:
+                        raise RuntimeError(
+                            f"still mismatch title {idx} ({title}); no recover title"
                         )
-                    _maybe_copy(
-                        final,
-                        manifest,
-                        nas_share,
-                        stats,
-                        retry_cfg,
-                        season=season,
+                    idx = nxt
+                while True:
+                    ripped = _rip_title_with_retry(
+                        manifest, idx, staging, monitor, retry_cfg
                     )
+                    ripped = _postprocess_ripped(ripped, staging, manifest)
+                    dur = ffmpeg_ops.probe_duration(ripped)
+                    shutil.move(str(ripped), str(final))
+                    ffmpeg_ops.set_container_title(final, title)
+                    if confirm_still_or_quarantine(
+                        final,
+                        title,
+                        nas_share,
+                        disc_id=manifest.meta.id,
+                        makemkv_title=idx,
+                        extra_offsets=(90,) if idx != track.makemkv_title else (),
+                    ):
+                        stats.episodes_written.append(f"{season}x{ep}")
+                        logger.info("  %ss -> %s", dur, final.name)
+                        if scan_result is not None:
+                            verify_track = (
+                                track
+                                if idx == track.makemkv_title
+                                else track.model_copy(update={"makemkv_title": idx})
+                            )
+                            _verify_track_or_raise(
+                                scan_result,
+                                verify_track,
+                                outputs,
+                                skip_paths=resume_skip,
+                            )
+                        _maybe_copy(
+                            final,
+                            manifest,
+                            nas_share,
+                            stats,
+                            retry_cfg,
+                            season=season,
+                        )
+                        return
+                    stats.still_discards += 1
+                    tried.add(idx)
+                    nxt = next_same_duration_title(titles, idx, tried)
+                    if nxt is None:
+                        raise RuntimeError(
+                            f"still mismatch title {idx} ({title}); no recover title"
+                        )
+                    logger.warning(
+                        "still mismatch recover title %s -> %s (%s)",
+                        idx,
+                        nxt,
+                        title,
+                    )
+                    idx = nxt
 
             ok = _run_slot_with_continue(
                 _rip_direct_slot,
