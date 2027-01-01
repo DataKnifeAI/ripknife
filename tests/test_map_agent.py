@@ -1334,3 +1334,20 @@ def test_emit_map_alerts_sets_watcher_last_error(
     assert section["status"] == "map_agent_auth"
     assert section["last_error"].startswith("MAP_AGENT_AUTH")
     assert section["map_failure"] == "auth"
+
+
+def test_this_disc_episode_numbers_reads_done_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    done = tmp_path / "staging" / "done"
+    done.mkdir(parents=True)
+    (done / "fringe-season-2-disc-3.yaml").write_text(
+        "meta:\n  id: fringe-season-2-disc-3\ntracks:\n"
+        "  - {episode: 13, title: A}\n"
+        "  - {episode: 18, title: B}\n",
+        encoding="utf-8",
+    )
+    assert map_agent.this_disc_episode_numbers("fringe-season-2-disc-3") == {13, 18}
+    assert map_agent.this_disc_episode_numbers("../etc/passwd") == set()
+    assert map_agent.this_disc_episode_numbers("fringe-season-2-disc-3/../x") == set()

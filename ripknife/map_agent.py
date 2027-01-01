@@ -915,17 +915,22 @@ def season_library_durations(disc_id: str, season: int) -> dict[int, int]:
 
 
 def this_disc_episode_numbers(disc_id: str) -> set[int]:
-    """Episode numbers last mapped for this disc id (done/ready/failed YAML)."""
+    """Episode numbers last mapped for this disc id (ready then done YAML)."""
     nums: set[int] = set()
-    needle = disc_id.strip()
-    if not needle:
+    needle = Path(disc_id.strip()).name
+    if not needle or needle != disc_id.strip() or not _SLUG_RE.fullmatch(needle):
         return nums
-    for root in (READY_DIR, ROOT / "staging" / "done", ROOT / "staging" / "failed"):
+    for root in (READY_DIR, ROOT / "staging" / "done"):
         path = root / f"{needle}.yaml"
         if not path.is_file():
             continue
-        rows, _plain = _episode_rows_from_yaml(path)
+        try:
+            rows, _plain = _episode_rows_from_yaml(path)
+        except (OSError, TypeError, ValueError, yaml.YAMLError):
+            continue
         nums.update(number for number, _title, _short in rows)
+        if nums:
+            return nums
     return nums
 
 

@@ -730,7 +730,12 @@ def episode_title_assignment(
             leftover_eps = window
             if preferred_nums:
                 pinned = _assign_by_runtime(
-                    leftover_eps, measured, feat_idx, feature, None
+                    leftover_eps,
+                    measured,
+                    feat_idx,
+                    feature,
+                    present,
+                    honor_held=False,
                 )
                 if pinned:
                     return pinned
@@ -890,6 +895,7 @@ def _assign_by_runtime(
     feat_idx: int | None,
     _feature: int | None,
     present: dict[int, int] | None = None,
+    honor_held: bool = True,
 ) -> list[dict[str, Any]]:
     if not measured or not episodes:
         return []
@@ -912,7 +918,7 @@ def _assign_by_runtime(
             )
             for _index, duration, _size in measured
         )
-        if present and one_slot and not spans:
+        if honor_held and present and one_slot and not spans:
             unique = _drop_duplicate_sizes(measured)
             return _assign_uneven_slots(
                 episodes,

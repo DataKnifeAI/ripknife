@@ -657,11 +657,14 @@ class MapToolSession:
                 )
         if action != "write":
             if action == "stop" and ctx.shape is media_match.DiscShape.TV and ctx.tv_episodes:
+                from ripknife.map_agent import this_disc_episode_numbers
+
+                preferred = self._preferred_eps or this_disc_episode_numbers(self.disc_id)
                 held = _stop_blocked_by_assignment(
                     self.scan_json,
                     self._tv_catalog or list(ctx.tv_episodes or []),
                     self._tv_held or ctx.library_episode_sec,
-                    preferred=self._preferred_eps,
+                    preferred=preferred,
                 )
                 if held is not None:
                     return ToolOutcome(
