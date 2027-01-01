@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from ripknife.makemkv import ScanResult, TitleInfo, pick_feature_title
