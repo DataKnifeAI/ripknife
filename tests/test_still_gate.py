@@ -34,6 +34,22 @@ def test_mismatch_quarantines_and_skips_copy(
     assert quarantined.is_file()
 
 
+def test_next_same_duration_title_skips_short_and_used() -> None:
+    from ripknife.makemkv import TitleInfo
+    from ripknife.runner import next_same_duration_title
+
+    titles = {
+        2: TitleInfo(index=2, duration_sec=2608),
+        3: TitleInfo(index=3, duration_sec=2637),
+        4: TitleInfo(index=4, duration_sec=2638),
+        5: TitleInfo(index=5, duration_sec=340),
+    }
+    assert next_same_duration_title(titles, 3, {3}) == 2
+    assert next_same_duration_title(titles, 3, {2, 3}) == 4
+    assert next_same_duration_title(titles, 3, {2, 3, 4}) is None
+    assert next_same_duration_title(titles, 5, {5}) is None
+
+
 def test_keep_leaves_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     show = tmp_path / "Fringe"

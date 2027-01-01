@@ -97,6 +97,7 @@ class RipSessionStats:
     nas_skipped: int = 0
     nas_dest: str = ""  # last NAS destination dir (for the COPY summary line)
     ejected: bool | None = None  # None = not attempted
+    still_discards: int = 0
 
 
 @dataclass
@@ -111,6 +112,32 @@ class TvRipResult:
     @property
     def had_failures(self) -> bool:
         return bool(self.stats.failed_slots)
+
+
+_HOUR_MIN_SEC = 20 * 60
+_DURATION_SLACK_SEC = 30
+
+
+def next_same_duration_title(
+    titles: dict[int, object],
+    current: int,
+    skip: set[int],
+) -> int | None:
+    """Next hour-length playlist in the same duration cluster. None if none left."""
+    cur = titles.get(current)
+    cur_sec = int(getattr(cur, "duration_sec", 0) or 0)
+    if cur is None or cur_sec < _HOUR_MIN_SEC:
+        return None
+    for idx in sorted(titles):
+        if idx == current or idx in skip:
+            continue
+        info = titles[idx]
+        sec = int(getattr(info, "duration_sec", 0) or 0)
+        if sec < _HOUR_MIN_SEC:
+            continue
+        if abs(sec - cur_sec) <= _DURATION_SLACK_SEC:
+            return idx
+    return None
 
 
 def _filename_component(value: str) -> str:
@@ -998,37 +1025,72 @@ def rip_tv_disc(
             )
 
             def _rip_direct_slot() -> None:
-                ripped = _rip_title_with_retry(
-                    manifest, track.makemkv_title, staging, monitor, retry_cfg
-                )
-                ripped = _postprocess_ripped(ripped, staging, manifest)
-                dur = ffmpeg_ops.probe_duration(ripped)
-                shutil.move(str(ripped), str(final))
-                ffmpeg_ops.set_container_title(final, title)
-                if confirm_still_or_quarantine(
-                    final,
-                    title,
-                    nas_share,
-                    disc_id=manifest.meta.id,
-                    makemkv_title=track.makemkv_title,
-                ):
-                    stats.episodes_written.append(f"{season}x{ep}")
-                    logger.info("  %ss -> %s", dur, final.name)
-                    if scan_result is not None:
-                        _verify_track_or_raise(
-                            scan_result,
-                            track,
-                            outputs,
-                            skip_paths=resume_skip,
+                from ripknife.map_agent import still_rejected_titles
+
+                idx = track.makemkv_title
+                reserved = {
+                    other.makemkv_title
+                    for other in manifest.tracks
+                    if other.makemkv_title != track.makemkv_title
+                }
+                tried = set(reserved)
+                tried.update(still_rejected_titles(manifest.meta.id))
+                titles = dict(scan_result.titles) if scan_result is not None else {}
+                if idx in tried:
+                    nxt = next_same_duration_title(titles, idx, tried)
+                    if nxt is None:
+                        logger.warning(
+                            "still-reject skip title %s (%s); no recover title",
+                            idx,
+                            title,
                         )
-                    _maybe_copy(
-                        final,
-                        manifest,
-                        nas_share,
-                        stats,
-                        retry_cfg,
-                        season=season,
+                        return
+                    idx = nxt
+                while True:
+                    ripped = _rip_title_with_retry(
+                        manifest, idx, staging, monitor, retry_cfg
                     )
+                    ripped = _postprocess_ripped(ripped, staging, manifest)
+                    dur = ffmpeg_ops.probe_duration(ripped)
+                    shutil.move(str(ripped), str(final))
+                    ffmpeg_ops.set_container_title(final, title)
+                    if confirm_still_or_quarantine(
+                        final,
+                        title,
+                        nas_share,
+                        disc_id=manifest.meta.id,
+                        makemkv_title=idx,
+                    ):
+                        stats.episodes_written.append(f"{season}x{ep}")
+                        logger.info("  %ss -> %s", dur, final.name)
+                        if scan_result is not None:
+                            _verify_track_or_raise(
+                                scan_result,
+                                track,
+                                outputs,
+                                skip_paths=resume_skip,
+                            )
+                        _maybe_copy(
+                            final,
+                            manifest,
+                            nas_share,
+                            stats,
+                            retry_cfg,
+                            season=season,
+                        )
+                        return
+                    stats.still_discards += 1
+                    tried.add(idx)
+                    nxt = next_same_duration_title(titles, idx, tried)
+                    if nxt is None:
+                        return
+                    logger.warning(
+                        "still mismatch recover title %s -> %s (%s)",
+                        idx,
+                        nxt,
+                        title,
+                    )
+                    idx = nxt
 
             ok = _run_slot_with_continue(
                 _rip_direct_slot,
@@ -1109,7 +1171,9 @@ def rip_tv_disc(
                     stats.nas_failed,
                     stats.nas_dest or str(nas_share),
                 )
-            if manifest.post.eject:
+            if manifest.post.eject and not (
+                stats.still_discards and stats.nas_ok == 0
+            ):
                 stats.ejected = eject_disc(disc_dev(manifest.meta.device))
                 log_eject_stage(disc_dev(manifest.meta.device), ok=stats.ejected)
                 if stats.ejected:
@@ -1117,6 +1181,12 @@ def rip_tv_disc(
                     logger.info("Eject OK: %s", disc_dev(manifest.meta.device))
                 else:
                     logger.info("Eject: failed — eject manually")
+            elif stats.still_discards and stats.nas_ok == 0:
+                log_eject_stage(
+                    disc_dev(manifest.meta.device),
+                    skipped="still mismatch; disc held",
+                )
+                logger.info("Eject: held — still mismatch, try next title")
             else:
                 log_eject_stage(disc_dev(manifest.meta.device), skipped="post.eject: false")
                 logger.info("Eject: not attempted")
