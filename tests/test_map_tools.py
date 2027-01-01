@@ -1161,3 +1161,24 @@ def test_check_title_still_discard_when_sidecar_mismatches(
     )
     assert out.payload["available"] is True
     assert out.payload["action"] == "discard"
+
+
+def test_check_title_still_unavailable_when_verify_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    stills = scan.parent / f"{scan.stem}.stills"
+    stills.mkdir()
+    (stills / "1.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+
+    def boom(*_a: object, **_k: object) -> str:
+        raise OSError("openrouter")
+
+    monkeypatch.setattr("ripknife.llm.verify_episode_still", boom)
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    out = session.run(
+        map_tools.TOOL_STILL,
+        {"makemkv_title": 1, "episode_title": "White Tulip"},
+    )
+    assert out.payload["available"] is False
+    assert out.payload["action"] == "unavailable"

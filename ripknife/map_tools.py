@@ -299,7 +299,18 @@ class MapToolSession:
                     "makemkv_title": title_index,
                 }
             )
-        action = llm.verify_episode_still(label, jpeg_path.read_bytes(), env=self.env)
+        try:
+            jpeg = jpeg_path.read_bytes()
+            action = llm.verify_episode_still(label, jpeg, env=self.env)
+        except (OSError, TimeoutError, ValueError, TypeError):
+            return ToolOutcome(
+                {
+                    "ok": True,
+                    "available": False,
+                    "action": "unavailable",
+                    "makemkv_title": title_index,
+                }
+            )
         return ToolOutcome(
             {
                 "ok": True,
