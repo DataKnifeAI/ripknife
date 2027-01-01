@@ -100,3 +100,32 @@ def test_keep_leaves_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     ok = confirm_still_or_quarantine(final, "Pilot", show)
     assert ok is True
     assert final.is_file()
+
+
+def test_pre_rip_disc_still_discard_skips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife.runner import confirm_disc_title_still
+
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.extract_disc_still",
+        lambda *_a, **_k: b"\xff\xd8\xff\xd9",
+    )
+    monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "discard")
+    monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
+    assert (
+        confirm_disc_title_still(
+            "dev:/dev/sr0", 5, "White Tulip", disc_id="fringe-season-2-disc-3"
+        )
+        is False
+    )
+    from ripknife.map_agent import still_rejected_titles
+
+    assert still_rejected_titles("fringe-season-2-disc-3") == {5}
+
+
+def test_pre_rip_disc_still_empty_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ripknife.runner import confirm_disc_title_still
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_disc_still", lambda *_a, **_k: b"")
+    assert confirm_disc_title_still("dev:/dev/sr0", 5, "White Tulip") is True

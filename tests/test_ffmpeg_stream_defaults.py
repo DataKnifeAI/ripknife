@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -202,3 +203,66 @@ def test_extract_still_missing_ffmpeg_returns_empty(
 
     monkeypatch.setattr("ripknife.ffmpeg_ops.subprocess.run", boom)
     assert extract_still(dest) == b""
+
+
+def test_extract_disc_still_samples_partial_mkv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife.ffmpeg_ops import extract_disc_still
+
+    written: list[Path] = []
+
+    class Proc:
+        def poll(self) -> int | None:
+            dest = written[0]
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "t.mkv").write_bytes(b"mkv")
+            return None
+
+        def terminate(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def kill(self) -> None:
+            return None
+
+    def fake_popen(cmd: list[str], **_k: object) -> Proc:
+        written.append(Path(cmd[-1]))
+        return Proc()
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.subprocess.Popen", fake_popen)
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.extract_still",
+        lambda path, **_k: b"\xff\xd8\xff\xd9" if path.suffix == ".mkv" else b"",
+    )
+    jpeg = extract_disc_still("dev:/dev/sr0", 5, staging=tmp_path / "s", min_bytes=1, wait_sec=2)
+    assert jpeg == b"\xff\xd8\xff\xd9"
+
+
+def test_extract_disc_still_timeout_returns_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife.ffmpeg_ops import extract_disc_still
+
+    class Proc:
+        def poll(self) -> None:
+            return None
+
+        def terminate(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            raise subprocess.TimeoutExpired(cmd="makemkvcon", timeout=timeout or 0)
+
+        def kill(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.subprocess.Popen", lambda *_a, **_k: Proc()
+    )
+    assert (
+        extract_disc_still("dev:/dev/sr0", 5, staging=tmp_path / "s", min_bytes=1, wait_sec=0.1)
+        == b""
+    )

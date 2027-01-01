@@ -7,6 +7,8 @@ import logging
 import re
 import shutil
 import subprocess
+import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -97,6 +99,99 @@ def extract_still(path: Path, *, offset_sec: int = STILL_OFFSET_SEC) -> bytes:
     if proc.returncode != 0 or not proc.stdout:
         return b""
     return bytes(proc.stdout)
+
+
+def extract_disc_still(
+    device: str,
+    title_index: int,
+    *,
+    staging: Path | None = None,
+    wait_sec: float = 60,
+    min_bytes: int = 8_000_000,
+) -> bytes:
+    """JPEG from a short MakeMKV sample of a disc title. Empty if it cannot sample."""
+    from ripknife.makemkv import MAKEMKV_BIN
+
+    own = staging is None
+    if staging is None:
+        staging = Path(tempfile.mkdtemp(prefix=".disc-still."))
+    staging.mkdir(parents=True, exist_ok=True)
+    for stale in staging.glob("*.mkv"):
+        stale.unlink(missing_ok=True)
+    cmd = [
+        str(MAKEMKV_BIN),
+        "mkv",
+        "-r",
+        "--minlength=0",
+        device,
+        str(title_index),
+        str(staging),
+    ]
+    log_debug("$ %s", " ".join(cmd))
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        if own:
+            shutil.rmtree(staging, ignore_errors=True)
+        return b""
+    mkv: Path | None = None
+    jpeg = b""
+    try:
+        deadline = time.monotonic() + wait_sec
+        while time.monotonic() < deadline:
+            mkv = _largest_mkv(staging)
+            if mkv is not None:
+                try:
+                    size = mkv.stat().st_size
+                except OSError:
+                    size = 0
+                if size >= min_bytes:
+                    jpeg = extract_still(mkv, offset_sec=15)
+                    if jpeg:
+                        break
+            if proc.poll() is not None:
+                mkv = _largest_mkv(staging)
+                if mkv is not None and not jpeg:
+                    jpeg = extract_still(mkv, offset_sec=15)
+                break
+            time.sleep(0.2)
+        return jpeg
+    except (OSError, TimeoutError, ValueError, TypeError, subprocess.SubprocessError):
+        return b""
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+        if own:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def _largest_mkv(staging: Path) -> Path | None:
+    found: list[Path] = []
+    for path in staging.glob("*.mkv"):
+        try:
+            if path.is_file():
+                found.append(path)
+        except OSError:
+            continue
+    if not found:
+        return None
+
+    def size_of(path: Path) -> int:
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+
+    found.sort(key=size_of, reverse=True)
+    return found[0]
 
 
 def _probe_streams(path: Path) -> list[dict]:
