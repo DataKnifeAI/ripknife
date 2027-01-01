@@ -10,6 +10,11 @@ import pytest
 from ripknife import identify
 
 
+@pytest.fixture(autouse=True)
+def _no_hour_stills(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_disc_still", lambda *_a, **_k: b"")
+
+
 def test_is_generic_disc_name() -> None:
     # Uninformative volume labels (heuristic / fuzzy)
     for label in (

@@ -438,7 +438,9 @@ class MapToolSession:
             skip_indices=still_rejected_titles(self.disc_id),
         )
         stills_dir = self.scan_json.parent / f"{self.scan_json.stem}.stills"
-        still_ids = media_match.still_ids_for_unused(stills_dir, unused)
+        still_ids = media_match.still_ids_for_unused(
+            stills_dir, unused, assigned=assignment
+        )
         assignment = media_match.overlay_still_identities(assignment, still_ids, episodes)
         if not episodes:
             instruction = (

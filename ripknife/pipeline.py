@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -774,7 +775,7 @@ def step_write_pending(
         if decoys:
             meta["decoy_indices"] = decoys
     meta_json.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    if not os.environ.get("PYTEST_CURRENT_TEST"):
+    try:
         from ripknife.ffmpeg_ops import write_hour_stills
 
         write_hour_stills(
@@ -782,6 +783,8 @@ def step_write_pending(
             list(scan_data.get("titles") or []),
             PENDING_DIR / f"{scan_json.stem}.stills",
         )
+    except (OSError, TimeoutError, ValueError, TypeError, subprocess.SubprocessError):
+        pass
     return PendingDisc(
         disc_id=disc_id,
         disc_name=disc_name,

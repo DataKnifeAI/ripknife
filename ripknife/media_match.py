@@ -613,6 +613,7 @@ def still_ids_for_unused(
     unused: list[tuple],
     *,
     verify: Any | None = None,
+    assigned: list[dict[str, Any]] | None = None,
 ) -> dict[int, int]:
     """Title index → episode number when exactly one still keeps that unused name."""
     from ripknife.tvmaze import episode_fields
@@ -620,24 +621,48 @@ def still_ids_for_unused(
     if verify is None:
         from ripknife import llm
 
+        if not str(__import__("os").environ.get("OPENROUTER_API_KEY") or "").strip():
+            return {}
         verify = llm.verify_episode_still
     if not stills_dir.is_dir():
         return {}
+    unused_nums = {episode_fields(episode)[0] for episode in unused}
+    locked: dict[int, int] = {}
+    for row in assigned or []:
+        try:
+            idx = int(row["index"])
+            ep = int(row.get("episode") or 0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if ep in unused_nums:
+            locked[idx] = ep
     stills: dict[int, bytes] = {}
     for path in stills_dir.glob("*.jpg"):
         if not path.stem.isdigit():
             continue
         try:
-            stills[int(path.stem)] = path.read_bytes()
+            jpeg = path.read_bytes()
         except OSError:
             continue
+        if len(jpeg) < 4 or jpeg[:2] != b"\xff\xd8":
+            continue
+        stills[int(path.stem)] = jpeg
     found: dict[int, int] = {}
+
+    def _keep(name: str, jpeg: bytes) -> bool:
+        try:
+            return verify(name, jpeg) == "keep"
+        except (OSError, TimeoutError, ValueError, TypeError):
+            return False
+
     for episode in unused:
         number, name, _runtime = episode_fields(episode)
         hits = [
             idx
             for idx, jpeg in stills.items()
-            if idx not in found and verify(name, jpeg) == "keep"
+            if idx not in found
+            and locked.get(idx, number) == number
+            and _keep(name, jpeg)
         ]
         if len(hits) == 1:
             found[hits[0]] = number

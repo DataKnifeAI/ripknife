@@ -262,11 +262,11 @@ def test_overlay_still_identities_moves_title_onto_missing_episode() -> None:
 def test_still_ids_for_unused_requires_unique_keep(tmp_path: Path) -> None:
     dest = tmp_path / "stills"
     dest.mkdir()
-    (dest / "1.jpg").write_bytes(b"a")
-    (dest / "6.jpg").write_bytes(b"b")
+    (dest / "1.jpg").write_bytes(b"\xff\xd8aa")
+    (dest / "6.jpg").write_bytes(b"\xff\xd8bb")
 
     def verify(name: str, jpeg: bytes) -> str:
-        if name == "Grey Matters" and jpeg == b"b":
+        if name == "Grey Matters" and jpeg == b"\xff\xd8bb":
             return "keep"
         return "discard"
 

@@ -11,6 +11,11 @@ from ripknife import pipeline
 from ripknife.map_agent import build_map_prompt
 
 
+@pytest.fixture(autouse=True)
+def _no_hour_stills(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_disc_still", lambda *_a, **_k: b"")
+
+
 def test_run_serial_stops_on_failure() -> None:
     calls: list[str] = []
 
