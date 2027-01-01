@@ -1135,7 +1135,10 @@ def _validated_manifest(
             movie_err = _tv_map_skips_movie_feature(model, scan_data)
             if movie_err:
                 raise ValueError(movie_err)
-            missing = dominant_episode_titles_missing(model, scan_data)
+            rejected = still_rejected_titles(model.meta.id)
+            missing = dominant_episode_titles_missing(
+                model, scan_data, extra_covered=rejected
+            )
             if missing:
                 listed = ", ".join(str(idx) for idx in missing)
                 raise ValueError(
