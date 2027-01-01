@@ -415,7 +415,12 @@ def confirm_still_or_quarantine(
         return False
     dest_dir = show_dir / "_rerip-still-mismatch"
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / final.name
+    if makemkv_title is None:
+        dest = dest_dir / final.name
+    else:
+        dest = dest_dir / f"{final.stem}.t{makemkv_title}{final.suffix}"
+    if dest.exists():
+        dest = dest.with_name(f"{dest.stem}-{final.stat().st_mtime_ns}{dest.suffix}")
     shutil.move(str(final), str(dest))
     logger.info("quarantine %s -> %s", final.name, dest)
     return False
@@ -1134,19 +1139,9 @@ def rip_tv_disc(
                         )
                         return
                     stats.still_discards += 1
-                    tried.add(idx)
-                    nxt = next_same_duration_title(titles, idx, tried)
-                    if nxt is None:
-                        raise RuntimeError(
-                            f"still mismatch title {idx} ({title}); no recover title"
-                        )
-                    logger.warning(
-                        "still mismatch recover title %s -> %s (%s)",
-                        idx,
-                        nxt,
-                        title,
+                    raise RuntimeError(
+                        f"still mismatch title {idx} ({title}); held for debug"
                     )
-                    idx = nxt
 
             ok = _run_slot_with_continue(
                 _rip_direct_slot,
@@ -1227,7 +1222,7 @@ def rip_tv_disc(
                     stats.nas_failed,
                     stats.nas_dest or str(nas_share),
                 )
-            if manifest.post.eject:
+            if manifest.post.eject and not stats.still_discards:
                 stats.ejected = eject_disc(disc_dev(manifest.meta.device))
                 log_eject_stage(disc_dev(manifest.meta.device), ok=stats.ejected)
                 if stats.ejected:
@@ -1235,13 +1230,24 @@ def rip_tv_disc(
                     logger.info("Eject OK: %s", disc_dev(manifest.meta.device))
                 else:
                     logger.info("Eject: failed — eject manually")
+            elif stats.still_discards:
+                log_eject_stage(
+                    disc_dev(manifest.meta.device),
+                    skipped="still mismatch; disc held",
+                )
+                logger.info("Eject: held — still mismatch, inspect before cleanup")
             else:
                 log_eject_stage(disc_dev(manifest.meta.device), skipped="post.eject: false")
                 logger.info("Eject: not attempted")
     finally:
         if not dry_run:
             clear_rip_progress()
-        if not dry_run and staging.exists() and staging.name.startswith(".rip."):
+        if (
+            not dry_run
+            and staging.exists()
+            and staging.name.startswith(".rip.")
+            and not stats.still_discards
+        ):
             shutil.rmtree(staging, ignore_errors=True)
 
     return TvRipResult(plan=plan, stats=stats)
