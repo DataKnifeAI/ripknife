@@ -50,6 +50,14 @@ def test_next_same_duration_title_skips_short_and_used() -> None:
     assert next_same_duration_title(titles, 5, {5}) is None
 
 
+def test_next_same_duration_exhausted_is_none() -> None:
+    from ripknife.makemkv import TitleInfo
+    from ripknife.runner import next_same_duration_title
+
+    titles = {3: TitleInfo(index=3, duration_sec=2637)}
+    assert next_same_duration_title(titles, 3, {3}) is None
+
+
 def test_keep_leaves_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     show = tmp_path / "Fringe"

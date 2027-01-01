@@ -1187,13 +1187,6 @@ def step_rip_manifest(
                         "sector_retries_used": used,
                     },
                 )
-            if result.stats.still_discards and result.stats.nas_ok == 0:
-                return StepResult(
-                    name="rip",
-                    ok=False,
-                    message="still mismatch; disc held for next title",
-                    data={"tv_result": result, "partial": False},
-                )
         else:
             rip_movie(
                 manifest,
@@ -1539,20 +1532,6 @@ def _verify_and_rip(
 
     action = decide_failure_action(failure_text, normal_retries_used=used)
     tv_result = rip.data.get("tv_result")
-    if isinstance(tv_result, TvRipResult) and not tv_result.stats.failed_slots:
-        move_manifest_yaml(yaml_path, FAILED_DIR, reason=failure_text)
-        logger.warning("Still mismatch hold for %s: %s", yaml_path.name, rip.message)
-        log_stage(
-            "STILL_HOLD",
-            process=PROCESS_RIP,
-            detail=f"{rip.message}{_total_suffix()}",
-        )
-        return StepResult(
-            name="process_ready",
-            ok=False,
-            message=rip.message,
-            data={"partial": False},
-        )
     if isinstance(tv_result, TvRipResult):
         resume_slot = min(f.slot for f in tv_result.stats.failed_slots)
         _save_resume_info(

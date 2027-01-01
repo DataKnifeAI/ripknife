@@ -1039,12 +1039,9 @@ def rip_tv_disc(
                 if idx in tried:
                     nxt = next_same_duration_title(titles, idx, tried)
                     if nxt is None:
-                        logger.warning(
-                            "still-reject skip title %s (%s); no recover title",
-                            idx,
-                            title,
+                        raise RuntimeError(
+                            f"still mismatch title {idx} ({title}); no recover title"
                         )
-                        return
                     idx = nxt
                 while True:
                     ripped = _rip_title_with_retry(
@@ -1064,9 +1061,14 @@ def rip_tv_disc(
                         stats.episodes_written.append(f"{season}x{ep}")
                         logger.info("  %ss -> %s", dur, final.name)
                         if scan_result is not None:
+                            verify_track = (
+                                track
+                                if idx == track.makemkv_title
+                                else track.model_copy(update={"makemkv_title": idx})
+                            )
                             _verify_track_or_raise(
                                 scan_result,
-                                track,
+                                verify_track,
                                 outputs,
                                 skip_paths=resume_skip,
                             )
@@ -1083,7 +1085,9 @@ def rip_tv_disc(
                     tried.add(idx)
                     nxt = next_same_duration_title(titles, idx, tried)
                     if nxt is None:
-                        return
+                        raise RuntimeError(
+                            f"still mismatch title {idx} ({title}); no recover title"
+                        )
                     logger.warning(
                         "still mismatch recover title %s -> %s (%s)",
                         idx,
@@ -1171,9 +1175,7 @@ def rip_tv_disc(
                     stats.nas_failed,
                     stats.nas_dest or str(nas_share),
                 )
-            if manifest.post.eject and not (
-                stats.still_discards and stats.nas_ok == 0
-            ):
+            if manifest.post.eject:
                 stats.ejected = eject_disc(disc_dev(manifest.meta.device))
                 log_eject_stage(disc_dev(manifest.meta.device), ok=stats.ejected)
                 if stats.ejected:
@@ -1181,12 +1183,6 @@ def rip_tv_disc(
                     logger.info("Eject OK: %s", disc_dev(manifest.meta.device))
                 else:
                     logger.info("Eject: failed — eject manually")
-            elif stats.still_discards and stats.nas_ok == 0:
-                log_eject_stage(
-                    disc_dev(manifest.meta.device),
-                    skipped="still mismatch; disc held",
-                )
-                logger.info("Eject: held — still mismatch, try next title")
             else:
                 log_eject_stage(disc_dev(manifest.meta.device), skipped="post.eject: false")
                 logger.info("Eject: not attempted")
