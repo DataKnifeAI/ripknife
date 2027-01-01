@@ -390,15 +390,21 @@ def confirm_still_or_quarantine(
     show_dir: Path | None,
     disc_id: str | None = None,
     makemkv_title: int | None = None,
+    extra_offsets: tuple[int, ...] = (),
 ) -> bool:
     """True to copy. False after a still mismatch (file moved off Season N).
 
     ``show_dir`` is manifest ``nas.share`` (``Shows/<Show>`` or ``Anime/<Show>``).
     Quarantine is ``<show>/_rerip-still-mismatch/``.
     """
-    jpeg = ffmpeg_ops.extract_still(final)
-    action = llm.verify_episode_still(label, jpeg)
-    if action != "discard":
+    checks: list[bytes] = [ffmpeg_ops.extract_still(final)]
+    for offset in extra_offsets:
+        checks.append(ffmpeg_ops.extract_still(final, offset_sec=offset))
+    for jpeg in checks:
+        action = llm.verify_episode_still(label, jpeg)
+        if action == "discard":
+            break
+    else:
         return True
     logger.warning("still mismatch discard %s (%s)", final.name, label)
     if disc_id is not None and makemkv_title is not None:
@@ -1057,6 +1063,7 @@ def rip_tv_disc(
                         nas_share,
                         disc_id=manifest.meta.id,
                         makemkv_title=idx,
+                        extra_offsets=(90,) if idx != track.makemkv_title else (),
                     ):
                         stats.episodes_written.append(f"{season}x{ep}")
                         logger.info("  %ss -> %s", dur, final.name)

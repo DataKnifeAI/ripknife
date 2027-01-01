@@ -34,6 +34,36 @@ def test_mismatch_quarantines_and_skips_copy(
     assert quarantined.is_file()
 
 
+def test_second_still_discards_recover_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = tmp_path / "Fringe"
+    season = show / "Season 2"
+    season.mkdir(parents=True)
+    final = season / "Fringe - 2x10 - Grey Matters.mkv"
+    final.write_bytes(b"mkv")
+    calls = {"n": 0}
+
+    def verify(_label: str, _jpeg: bytes) -> str:
+        calls["n"] += 1
+        return "keep" if calls["n"] == 1 else "discard"
+
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: b"\xff\xd8\xff\xd9"
+    )
+    monkeypatch.setattr("ripknife.llm.verify_episode_still", verify)
+    monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
+    from ripknife.runner import confirm_still_or_quarantine
+
+    assert (
+        confirm_still_or_quarantine(
+            final, "Grey Matters", show, extra_offsets=(90,)
+        )
+        is False
+    )
+    assert not final.exists()
+
+
 def test_next_same_duration_title_skips_short_and_used() -> None:
     from ripknife.makemkv import TitleInfo
     from ripknife.runner import next_same_duration_title
