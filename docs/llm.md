@@ -15,6 +15,7 @@ A missing or blank key does not call OpenRouter. The map call returns stop and d
 | Map | `request_map` (`call="map"`) | `RIPKNIFE_LLM_MAP_MODEL` | Manifest JSON for the inserted disc |
 | Failure classification | `classify_disc_failure` (`call="failure"`) | `RIPKNIFE_LLM_FAILURE_MODEL` | After the normal rip fails, when no jacket image is attached |
 | Vision | `classify_disc_failure` (`call="vision"`) | `RIPKNIFE_LLM_VISION_MODEL` | The same failure decision, only when the volume label is a placeholder and jacket bytes are attached |
+| Still | `verify_episode_still` (`call="still"`) | `RIPKNIFE_LLM_STILL_MODEL` (else vision env, else `z-ai/glm-5.3-flash`) | JPEG at ~90s after a rip: keep or discard (no NAS copy) |
 | Gap | `choose_gap_action` (`call="gap"`) | `RIPKNIFE_LLM_GAP_MODEL` | Drive loop stopped with bytes still missing |
 | Verify | `choose_verify_action` (`call="verify"`) | `RIPKNIFE_LLM_VERIFY_MODEL` | Verify failed, or gaps remain |
 
@@ -44,3 +45,5 @@ Failure (`classify_disc_failure`): `bad_sectors`, `wrong_title`, `empty_slot`, `
 Gap (`choose_gap_action`): `another_disc` (another physical copy you own), `another_drive` (a different-brand drive), `accept_gap`, `stop`. Another speed is not an action.
 
 Verify (`choose_verify_action`): `keep` (hold the file for review), `discard`, `stop`. A library copy is not an action.
+
+Still (`verify_episode_still`): `keep` or `discard`. Default model is `z-ai/glm-5.3-flash` (not the map flash id). A missing key is `keep` so a rip still finishes. `discard` quarantines to `<nas.share>/_rerip-still-mismatch/` (the show folder) and skips the NAS copy. Naming stays `set_container_title` to the labeled episode name.

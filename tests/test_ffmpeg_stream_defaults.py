@@ -160,3 +160,45 @@ def test_set_container_title_skips_blank(tmp_path: Path, monkeypatch: pytest.Mon
         lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("should not run")),
     )
     set_container_title(dest, "  ")
+
+
+def test_extract_still_seeks_ninety_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife.ffmpeg_ops import extract_still
+
+    dest = tmp_path / "ep.mkv"
+    dest.write_bytes(b"x")
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object):
+        calls.append(list(cmd))
+
+        class Result:
+            returncode = 0
+            stdout = b"\xff\xd8\xff\xd9"
+            stderr = b""
+
+        return Result()
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.subprocess.run", fake_run)
+    jpeg = extract_still(dest)
+    assert jpeg == b"\xff\xd8\xff\xd9"
+    assert "-ss" in calls[0]
+    assert "90" in calls[0]
+    assert str(dest) in calls[0]
+
+
+def test_extract_still_missing_ffmpeg_returns_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife.ffmpeg_ops import extract_still
+
+    dest = tmp_path / "ep.mkv"
+    dest.write_bytes(b"x")
+
+    def boom(*_a: object, **_k: object):
+        raise FileNotFoundError("ffmpeg")
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.subprocess.run", boom)
+    assert extract_still(dest) == b""

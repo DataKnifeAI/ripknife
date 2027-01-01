@@ -272,3 +272,49 @@ def test_request_map_gives_up_after_rate_limit_attempts() -> None:
     assert calls["n"] == llm.MAP_RATE_LIMIT_ATTEMPTS
     assert len(sleeps) == llm.MAP_RATE_LIMIT_ATTEMPTS - 1
     assert sleeps[0] == llm.MAP_RATE_LIMIT_COOLDOWN_SEC
+
+
+def test_verify_episode_still_mismatch_discards() -> None:
+    jpeg = b"\xff\xd8\xff\xd9"
+    captured: list[object] = []
+    payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "action": "discard",
+                            "guess": "S2E22 Over There: Part 1",
+                        }
+                    )
+                }
+            }
+        ]
+    }
+    action = llm.verify_episode_still(
+        "2x19 The Man from the Other Side",
+        jpeg,
+        env={llm.ENV_API_KEY: "k"},
+        opener=_opener(payload, captured),
+    )
+    assert action == "discard"
+    body = json.loads(captured[0].data.decode("utf-8"))
+    assert body["model"] == "z-ai/glm-5.3-flash"
+    content = body["messages"][0]["content"]
+    assert isinstance(content, list)
+    assert content[1]["type"] == "image_url"
+
+
+def test_verify_episode_still_without_key_keeps() -> None:
+    def boom(*_args, **_kwargs):
+        raise AssertionError("missing key must not call OpenRouter")
+
+    assert (
+        llm.verify_episode_still(
+            "Pilot",
+            b"\xff\xd8\xff\xd9",
+            env={},
+            opener=boom,
+        )
+        == "keep"
+    )

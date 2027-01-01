@@ -65,6 +65,40 @@ def set_container_title(path: Path, title: str, *, dry_run: bool = False) -> Non
         logger.warning("mkvpropedit title failed on %s: %s", path.name, detail)
 
 
+STILL_OFFSET_SEC = 90
+
+
+def extract_still(path: Path, *, offset_sec: int = STILL_OFFSET_SEC) -> bytes:
+    """JPEG frame for episode still-verify. Empty bytes if ffmpeg fails."""
+    if not path.is_file():
+        return b""
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        str(offset_sec),
+        "-i",
+        str(path),
+        "-frames:v",
+        "1",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "mjpeg",
+        "pipe:1",
+    ]
+    log_debug("$ %s", " ".join(cmd))
+    try:
+        proc = subprocess.run(cmd, capture_output=True, check=False)
+    except FileNotFoundError:
+        return b""
+    if proc.returncode != 0 or not proc.stdout:
+        return b""
+    return bytes(proc.stdout)
+
+
 def _probe_streams(path: Path) -> list[dict]:
     cmd = [
         "ffprobe",
