@@ -46,4 +46,4 @@ Gap (`choose_gap_action`): `another_disc` (another physical copy you own), `anot
 
 Verify (`choose_verify_action`): `keep` (hold the file for review), `discard`, `stop`. A library copy is not an action.
 
-Still (`verify_episode_still`): `keep` or `discard`. Default model is `z-ai/glm-5.3-flash` (not the map flash id). A missing key is `keep` so a rip still finishes. `discard` quarantines to `<show>/_rerip-still-mismatch/` and skips the NAS copy. Naming stays `set_container_title` to the labeled episode name.
+Still (`verify_episode_still`): `keep` or `discard`. Default model is `z-ai/glm-5.3-flash` (not the map flash id). A missing key is `keep` so a rip still finishes. `discard` quarantines to `<nas.share>/_rerip-still-mismatch/` (the show folder) and skips the NAS copy. Naming stays `set_container_title` to the labeled episode name.

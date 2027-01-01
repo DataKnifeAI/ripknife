@@ -294,7 +294,7 @@ def test_verify_episode_still_mismatch_discards() -> None:
     action = llm.verify_episode_still(
         "2x19 The Man from the Other Side",
         jpeg,
-        env={llm.ENV_API_KEY: "test-openrouter-key"},
+        env={llm.ENV_API_KEY: "k"},
         opener=_opener(payload, captured),
     )
     assert action == "discard"

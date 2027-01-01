@@ -362,7 +362,11 @@ def confirm_still_or_quarantine(
     label: str,
     nas_share: Path | None,
 ) -> bool:
-    """True to copy. False after a still mismatch (file moved off Season N)."""
+    """True to copy. False after a still mismatch (file moved off Season N).
+
+    ``nas_share`` is the show folder (manifest ``nas.share``), so quarantine is
+    ``<show>/_rerip-still-mismatch/``.
+    """
     jpeg = ffmpeg_ops.extract_still(final)
     action = llm.verify_episode_still(label, jpeg)
     if action != "discard":
@@ -922,30 +926,30 @@ def rip_tv_disc(
                         on_progress=_on_extract_progress,
                     )
                     ffmpeg_ops.set_container_title(final, track.title or "")
-                    if not confirm_still_or_quarantine(
+                    kept = confirm_still_or_quarantine(
                         final, track.title or "", nas_share
-                    ):
-                        return
-                    clear_rip_progress()
-                    dur = ffmpeg_ops.probe_duration(final)
-                    stats.episodes_written.append(f"{season}x{track.episode}")
-                    logger.info("  %ss -> %s", dur, final.name)
-                    if scan_result is not None:
-                        _verify_track_or_raise(
-                            scan_result,
-                            track,
-                            outputs,
-                            skip_paths=resume_skip,
-                            chapter_duration_sec=chapter_dur,
-                        )
-                    _maybe_copy(
-                        final,
-                        manifest,
-                        nas_share,
-                        stats,
-                        retry_cfg,
-                        season=season,
                     )
+                    clear_rip_progress()
+                    if kept:
+                        dur = ffmpeg_ops.probe_duration(final)
+                        stats.episodes_written.append(f"{season}x{track.episode}")
+                        logger.info("  %ss -> %s", dur, final.name)
+                        if scan_result is not None:
+                            _verify_track_or_raise(
+                                scan_result,
+                                track,
+                                outputs,
+                                skip_paths=resume_skip,
+                                chapter_duration_sec=chapter_dur,
+                            )
+                        _maybe_copy(
+                            final,
+                            manifest,
+                            nas_share,
+                            stats,
+                            retry_cfg,
+                            season=season,
+                        )
 
                 ok = _run_slot_with_continue(
                     _rip_chapter_slot,
@@ -987,25 +991,24 @@ def rip_tv_disc(
                 dur = ffmpeg_ops.probe_duration(ripped)
                 shutil.move(str(ripped), str(final))
                 ffmpeg_ops.set_container_title(final, title)
-                if not confirm_still_or_quarantine(final, title, nas_share):
-                    return
-                stats.episodes_written.append(f"{season}x{ep}")
-                logger.info("  %ss -> %s", dur, final.name)
-                if scan_result is not None:
-                    _verify_track_or_raise(
-                        scan_result,
-                        track,
-                        outputs,
-                        skip_paths=resume_skip,
+                if confirm_still_or_quarantine(final, title, nas_share):
+                    stats.episodes_written.append(f"{season}x{ep}")
+                    logger.info("  %ss -> %s", dur, final.name)
+                    if scan_result is not None:
+                        _verify_track_or_raise(
+                            scan_result,
+                            track,
+                            outputs,
+                            skip_paths=resume_skip,
+                        )
+                    _maybe_copy(
+                        final,
+                        manifest,
+                        nas_share,
+                        stats,
+                        retry_cfg,
+                        season=season,
                     )
-                _maybe_copy(
-                    final,
-                    manifest,
-                    nas_share,
-                    stats,
-                    retry_cfg,
-                    season=season,
-                )
 
             ok = _run_slot_with_continue(
                 _rip_direct_slot,
