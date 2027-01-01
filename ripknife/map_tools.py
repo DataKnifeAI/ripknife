@@ -20,13 +20,14 @@ ManifestValidator = Callable[[dict[str, Any]], None]
 PriorManifestLoader = Callable[[str], list[tuple[str, str]]]
 UsedEpisodeTitles = Callable[[str], set[str]]
 
-MAP_TOOL_MAX_ROUNDS = 8
+MAP_TOOL_MAX_ROUNDS = 12
 
 TOOL_CLASSIFY = "classify_disc"
 TOOL_TV = "lookup_tv_episodes"
 TOOL_MOVIE = "lookup_movie"
 TOOL_DISC = "lookup_disc"
 TOOL_PRIORS = "get_prior_series_manifests"
+TOOL_STILL = "check_title_still"
 TOOL_SUBMIT = "submit_map"
 
 OPENROUTER_TOOLS: list[dict[str, Any]] = [
@@ -130,6 +131,33 @@ OPENROUTER_TOOLS: list[dict[str, Any]] = [
                         "maximum": 4,
                     },
                 },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": TOOL_STILL,
+            "description": (
+                "When assignment is unsure, check a ~90s JPEG of makemkv_title "
+                "against the claimed episode name. discard means pick a different "
+                "title. unavailable means no still yet — submit from duration."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "makemkv_title": {
+                        "type": "integer",
+                        "description": "MakeMKV title index",
+                        "minimum": 0,
+                    },
+                    "episode_title": {
+                        "type": "string",
+                        "description": "Claimed episode name",
+                    },
+                },
+                "required": ["makemkv_title", "episode_title"],
                 "additionalProperties": False,
             },
         },
@@ -242,9 +270,45 @@ class MapToolSession:
             return self._lookup_disc()
         if name == TOOL_PRIORS:
             return self._priors(arguments)
+        if name == TOOL_STILL:
+            return self._check_title_still(arguments)
         if name == TOOL_SUBMIT:
             return self._submit(arguments)
         return ToolOutcome({"ok": False, "error": f"unknown tool: {name}"})
+
+    def _still_sidecar(self, title_index: int) -> Path:
+        return self.scan_json.parent / f"{self.scan_json.stem}.stills" / f"{title_index}.jpg"
+
+    def _check_title_still(self, arguments: dict[str, Any]) -> ToolOutcome:
+        from ripknife import llm
+
+        try:
+            title_index = int(arguments.get("makemkv_title"))
+        except (TypeError, ValueError):
+            return ToolOutcome({"ok": False, "error": "makemkv_title must be an int"})
+        label = str(arguments.get("episode_title") or "").strip()
+        if not label:
+            return ToolOutcome({"ok": False, "error": "episode_title is required"})
+        jpeg_path = self._still_sidecar(title_index)
+        if not jpeg_path.is_file() or jpeg_path.stat().st_size < 4:
+            return ToolOutcome(
+                {
+                    "ok": True,
+                    "available": False,
+                    "action": "unavailable",
+                    "makemkv_title": title_index,
+                }
+            )
+        action = llm.verify_episode_still(label, jpeg_path.read_bytes(), env=self.env)
+        return ToolOutcome(
+            {
+                "ok": True,
+                "available": True,
+                "action": action,
+                "makemkv_title": title_index,
+                "episode_title": label,
+            }
+        )
 
     def _classify(self) -> ToolOutcome:
         ctx = self.classify()

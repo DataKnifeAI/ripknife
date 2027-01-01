@@ -1131,3 +1131,33 @@ def test_assignment_error_skips_enforcement_when_runtime_missing() -> None:
         ]
     }
     assert map_tools._assignment_error(manifest, scan, episodes) is None
+
+
+def test_check_title_still_unavailable_without_jpeg(tmp_path: Path) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    out = session.run(
+        map_tools.TOOL_STILL,
+        {"makemkv_title": 1, "episode_title": "White Tulip"},
+    )
+    assert out.payload["available"] is False
+    assert out.payload["action"] == "unavailable"
+
+
+def test_check_title_still_discard_when_sidecar_mismatches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan, meta = _scan_movie(tmp_path)
+    stills = scan.parent / f"{scan.stem}.stills"
+    stills.mkdir()
+    (stills / "1.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+    monkeypatch.setattr(
+        "ripknife.llm.verify_episode_still", lambda *_a, **_k: "discard"
+    )
+    session = map_tools.MapToolSession("the-bad-guys", scan, meta)
+    out = session.run(
+        map_tools.TOOL_STILL,
+        {"makemkv_title": 1, "episode_title": "White Tulip"},
+    )
+    assert out.payload["available"] is True
+    assert out.payload["action"] == "discard"

@@ -318,3 +318,17 @@ def test_verify_episode_still_without_key_keeps() -> None:
         )
         == "keep"
     )
+
+
+def test_verify_episode_still_empty_model_discards() -> None:
+    jpeg = b"\xff\xd8\xff\xd9"
+    payload = {"choices": [{"message": {"content": None}}]}
+    assert (
+        llm.verify_episode_still(
+            "2x18 White Tulip",
+            jpeg,
+            env={llm.ENV_API_KEY: "k"},
+            opener=_opener(payload, []),
+        )
+        == "discard"
+    )
