@@ -30,8 +30,32 @@ def test_mismatch_quarantines_and_skips_copy(
     )
     assert ok is False
     assert not final.exists()
-    quarantined = show / "_rerip-still-mismatch" / final.name
+    quarantined = show / "_rerip-still-mismatch" / f"{final.stem}.t0{final.suffix}"
     assert quarantined.is_file()
+
+
+def test_mismatch_keeps_prior_title_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = tmp_path / "Fringe"
+    season = show / "Season 2"
+    season.mkdir(parents=True)
+    dest_dir = show / "_rerip-still-mismatch"
+    dest_dir.mkdir()
+    prior = dest_dir / "Fringe - 2x10 - Grey Matters.t1.mkv"
+    prior.write_bytes(b"old")
+    final = season / "Fringe - 2x10 - Grey Matters.mkv"
+    final.write_bytes(b"new")
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: b"\xff\xd8\xff\xd9"
+    )
+    monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "discard")
+    monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
+    confirm_still_or_quarantine(
+        final, "Grey Matters", show, disc_id="d2", makemkv_title=1
+    )
+    assert prior.read_bytes() == b"old"
+    assert list(dest_dir.glob("*.mkv"))
 
 
 def test_second_still_discards_recover_candidate(
