@@ -414,7 +414,11 @@ class MapToolSession:
                 row["runtime_min"] = runtime_min
             listed.append(row)
         scan = media_match.load_scan_dict(self.scan_json)
-        from ripknife.map_agent import season_library_durations, this_disc_episode_numbers
+        from ripknife.map_agent import (
+            season_library_durations,
+            still_rejected_titles,
+            this_disc_episode_numbers,
+        )
 
         ctx.library_episode_sec = season_library_durations(self.disc_id, season)
         unused_nums = {tvmaze.episode_fields(episode)[0] for episode in unused}
@@ -427,7 +431,11 @@ class MapToolSession:
         preferred = this_disc_episode_numbers(self.disc_id)
         self._preferred_eps = preferred
         assignment = media_match.episode_title_assignment(
-            scan, episodes, held, preferred_nums=preferred
+            scan,
+            episodes,
+            held,
+            preferred_nums=preferred,
+            skip_indices=still_rejected_titles(self.disc_id),
         )
         if not episodes:
             instruction = (
@@ -732,7 +740,7 @@ class MapToolSession:
                 )
         if action != "write":
             if action == "stop" and ctx.shape is media_match.DiscShape.TV and ctx.tv_episodes:
-                from ripknife.map_agent import this_disc_episode_numbers
+                from ripknife.map_agent import still_rejected_titles, this_disc_episode_numbers
 
                 preferred = self._preferred_eps or this_disc_episode_numbers(self.disc_id)
                 held = _stop_blocked_by_assignment(
@@ -740,6 +748,7 @@ class MapToolSession:
                     self._tv_catalog or list(ctx.tv_episodes or []),
                     self._tv_held or ctx.library_episode_sec,
                     preferred=preferred,
+                    skip_indices=still_rejected_titles(self.disc_id),
                 )
                 if held is not None:
                     return ToolOutcome(
@@ -767,12 +776,15 @@ class MapToolSession:
                 scan = media_match.load_scan_dict(self.scan_json)
             except (OSError, TypeError, ValueError):
                 scan = {}
+            from ripknife.map_agent import still_rejected_titles
+
             assign_err = _assignment_error(
                 manifest,
                 scan,
                 self._tv_catalog or list(ctx.tv_episodes or []),
                 self._tv_held or ctx.library_episode_sec,
                 preferred=self._preferred_eps,
+                skip_indices=still_rejected_titles(self.disc_id),
             )
             if assign_err:
                 return ToolOutcome(
@@ -836,6 +848,7 @@ def _stop_blocked_by_assignment(
     episodes: list[tuple],
     present: dict[int, int] | None = None,
     preferred: set[int] | None = None,
+    skip_indices: set[int] | None = None,
 ) -> str | None:
     """Refuse to stop while a runtime assignment still has episode titles."""
     try:
@@ -843,7 +856,11 @@ def _stop_blocked_by_assignment(
     except (OSError, TypeError, ValueError):
         scan = {}
     assigned = media_match.episode_title_assignment(
-        scan, episodes, present, preferred_nums=preferred
+        scan,
+        episodes,
+        present,
+        preferred_nums=preferred,
+        skip_indices=skip_indices,
     )
     if not assigned:
         return None
@@ -859,10 +876,15 @@ def _assignment_error(
     episodes: list[tuple],
     present: dict[int, int] | None = None,
     preferred: set[int] | None = None,
+    skip_indices: set[int] | None = None,
 ) -> str | None:
     """Reject tracks that ignore a runtime assignment or invent chapter splits."""
     assigned = media_match.episode_title_assignment(
-        scan, episodes, present, preferred_nums=preferred
+        scan,
+        episodes,
+        present,
+        preferred_nums=preferred,
+        skip_indices=skip_indices,
     )
     if not assigned:
         if media_match.catalog_runtimes_incomplete(episodes):

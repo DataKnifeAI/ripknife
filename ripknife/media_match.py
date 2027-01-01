@@ -664,6 +664,7 @@ def episode_title_assignment(
     episodes: list[tuple],
     present: dict[int, int] | None = None,
     preferred_nums: set[int] | None = None,
+    skip_indices: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Pair episode-length titles with catalog episodes.
 
@@ -698,6 +699,8 @@ def episode_title_assignment(
             dur = int(row.get("duration_sec") or 0)
             size = int(row.get("size_bytes") or 0)
         except (TypeError, ValueError):
+            continue
+        if skip_indices and idx in skip_indices:
             continue
         if dur < _MIN_EPISODE_SEC:
             continue
