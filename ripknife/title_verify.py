@@ -418,12 +418,13 @@ def validate_tv_tracks(
         if issue := _validate_tv_skip(skip, titles, minlength):
             issues.append(issue)
 
-    missing = dominant_episode_titles_missing(manifest, scan_data)
-    if missing:
-        from ripknife.map_agent import still_rejected_titles
+    from ripknife.map_agent import still_rejected_titles
 
-        rejected = still_rejected_titles(manifest.meta.id)
-        missing = [idx for idx in missing if idx not in rejected]
+    missing = dominant_episode_titles_missing(
+        manifest,
+        scan_data,
+        extra_covered=still_rejected_titles(manifest.meta.id),
+    )
     if missing:
         issues.append(
             TitleIssue(

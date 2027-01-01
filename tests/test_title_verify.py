@@ -146,11 +146,24 @@ def test_equal_length_tv_titles_must_all_be_tracks() -> None:
     ]
 
 
-def test_still_rejected_title_is_not_missing() -> None:
+def test_still_rejected_title_is_not_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife import map_agent
+
     scan = _episode_cluster_scan()
     one = _tv_manifest(makemkv_title=0)
+    one.meta.id = "fringe-season-2-disc-2"
     assert 3 in dominant_episode_titles_missing(one, scan)
     assert 3 not in dominant_episode_titles_missing(one, scan, extra_covered={3})
+    monkeypatch.setattr(map_agent, "ROOT", tmp_path)
+    map_agent.record_still_reject("fringe-season-2-disc-2", 3)
+    issues = validate_tv_tracks(one, scan)
+    assert not [
+        issue
+        for issue in issues
+        if "missing episode titles" in issue.message and "3" in issue.message
+    ]
 
 
 def test_chapter_extract_skips_dominant_episode_check() -> None:
