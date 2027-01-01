@@ -20,10 +20,13 @@ def test_mismatch_quarantines_and_skips_copy(
     final.write_bytes(b"mkv")
     monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", lambda _p: b"\xff\xd8\xff\xd9")
     monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "discard")
+    monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
     ok = confirm_still_or_quarantine(
         final,
         "The Man from the Other Side",
         show,
+        disc_id="fringe-season-2-disc-4",
+        makemkv_title=0,
     )
     assert ok is False
     assert not final.exists()

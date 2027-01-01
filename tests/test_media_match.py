@@ -1098,6 +1098,30 @@ def test_assignment_prefers_this_disc_window_when_gappy() -> None:
     assert [item["episode"] for item in assigned] == [13, 14, 15, 16, 17, 18]
 
 
+def test_assignment_skips_still_rejected_title_index() -> None:
+    surround = {
+        "name": "DD",
+        "language": "eng",
+        "codec": "Dolby Digital",
+        "channels": 6,
+        "bitrate_kbps": 640,
+    }
+    scan = {
+        "titles": [
+            {"index": 0, "duration_sec": 2638, "size_bytes": 10, "audio": [surround]},
+            {"index": 1, "duration_sec": 2638, "size_bytes": 11, "audio": [surround]},
+            {"index": 3, "duration_sec": 2638, "size_bytes": 12, "audio": [surround]},
+        ],
+        "identification": {"feature_duration_sec": 2638},
+    }
+    episodes = [(7, "Of Human Action", 60), (8, "August", 60), (10, "Grey Matters", 60)]
+    assigned = media_match.episode_title_assignment(
+        scan, episodes, skip_indices={3}
+    )
+    assert [item["index"] for item in assigned] == [0, 1]
+    assert 3 not in [item["index"] for item in assigned]
+
+
 def test_classify_underscore_season_play_all_is_tv() -> None:
     """``Fringe_Season_1`` is one regex word; the long title is a play-all."""
     data = {

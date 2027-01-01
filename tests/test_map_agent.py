@@ -1351,3 +1351,12 @@ def test_this_disc_episode_numbers_reads_done_yaml(
     assert map_agent.this_disc_episode_numbers("fringe-season-2-disc-3") == {13, 18}
     assert map_agent.this_disc_episode_numbers("../etc/passwd") == set()
     assert map_agent.this_disc_episode_numbers("fringe-season-2-disc-3/../x") == set()
+
+
+def test_still_reject_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_map_paths(monkeypatch, tmp_path)
+    assert map_agent.still_rejected_titles("fringe-season-2-disc-2") == set()
+    map_agent.record_still_reject("fringe-season-2-disc-2", 3)
+    map_agent.record_still_reject("fringe-season-2-disc-2", 3)
+    assert map_agent.still_rejected_titles("fringe-season-2-disc-2") == {3}
+    assert map_agent.still_rejected_titles("../etc/passwd") == set()

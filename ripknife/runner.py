@@ -361,6 +361,8 @@ def confirm_still_or_quarantine(
     final: Path,
     label: str,
     show_dir: Path | None,
+    disc_id: str | None = None,
+    makemkv_title: int | None = None,
 ) -> bool:
     """True to copy. False after a still mismatch (file moved off Season N).
 
@@ -372,6 +374,10 @@ def confirm_still_or_quarantine(
     if action != "discard":
         return True
     logger.warning("still mismatch discard %s (%s)", final.name, label)
+    if disc_id is not None and makemkv_title is not None:
+        from ripknife.map_agent import record_still_reject
+
+        record_still_reject(disc_id, makemkv_title)
     if show_dir is None:
         return False
     dest_dir = show_dir / "_rerip-still-mismatch"
@@ -692,7 +698,11 @@ def rip_tv_disc(
                         shutil.move(str(interim), str(final))
                         ffmpeg_ops.set_container_title(final, out_cfg.title)
                         if not confirm_still_or_quarantine(
-                            final, out_cfg.title, nas_share
+                            final,
+                            out_cfg.title,
+                            nas_share,
+                            disc_id=manifest.meta.id,
+                            makemkv_title=track.makemkv_title,
                         ):
                             continue
                         dur = ffmpeg_ops.probe_duration(final)
@@ -927,7 +937,11 @@ def rip_tv_disc(
                     )
                     ffmpeg_ops.set_container_title(final, track.title or "")
                     kept = confirm_still_or_quarantine(
-                        final, track.title or "", nas_share
+                        final,
+                        track.title or "",
+                        nas_share,
+                        disc_id=manifest.meta.id,
+                        makemkv_title=track.makemkv_title,
                     )
                     clear_rip_progress()
                     if kept:
@@ -991,7 +1005,13 @@ def rip_tv_disc(
                 dur = ffmpeg_ops.probe_duration(ripped)
                 shutil.move(str(ripped), str(final))
                 ffmpeg_ops.set_container_title(final, title)
-                if confirm_still_or_quarantine(final, title, nas_share):
+                if confirm_still_or_quarantine(
+                    final,
+                    title,
+                    nas_share,
+                    disc_id=manifest.meta.id,
+                    makemkv_title=track.makemkv_title,
+                ):
                     stats.episodes_written.append(f"{season}x{ep}")
                     logger.info("  %ss -> %s", dur, final.name)
                     if scan_result is not None:

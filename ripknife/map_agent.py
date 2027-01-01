@@ -934,6 +934,48 @@ def this_disc_episode_numbers(disc_id: str) -> set[int]:
     return nums
 
 
+def still_rejected_titles(disc_id: str) -> set[int]:
+    """MakeMKV title indexes that still-verify discarded for this disc."""
+    needle = Path(disc_id.strip()).name
+    if not needle or needle != disc_id.strip() or not _SLUG_RE.fullmatch(needle):
+        return set()
+    path = ROOT / "staging" / "pending" / f"{needle}.still-reject.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return set()
+    if not isinstance(raw, list):
+        return set()
+    out: set[int] = set()
+    for item in raw:
+        try:
+            idx = int(item)
+        except (TypeError, ValueError):
+            continue
+        if idx >= 0:
+            out.add(idx)
+    return out
+
+
+def record_still_reject(disc_id: str, title_index: int) -> None:
+    """Remember a still-mismatch title so remap does not reuse it."""
+    needle = Path(disc_id.strip()).name
+    if not needle or needle != disc_id.strip() or not _SLUG_RE.fullmatch(needle):
+        return
+    try:
+        idx = int(title_index)
+    except (TypeError, ValueError):
+        return
+    if idx < 0:
+        return
+    pending = ROOT / "staging" / "pending"
+    pending.mkdir(parents=True, exist_ok=True)
+    path = pending / f"{needle}.still-reject.json"
+    found = still_rejected_titles(needle)
+    found.add(idx)
+    path.write_text(json.dumps(sorted(found)), encoding="utf-8")
+
+
 def _episode_rows_from_yaml(
     path: Path,
 ) -> tuple[list[tuple[int, str, bool]], set[str]]:
