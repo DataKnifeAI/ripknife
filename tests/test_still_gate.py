@@ -119,3 +119,10 @@ def test_pre_rip_disc_still_discard_skips(
         )
         is False
     )
+
+
+def test_pre_rip_disc_still_empty_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ripknife.runner import confirm_disc_title_still
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_disc_still", lambda *_a, **_k: b"")
+    assert confirm_disc_title_still("dev:/dev/sr0", 5, "White Tulip") is True
