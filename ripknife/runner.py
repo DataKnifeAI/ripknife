@@ -438,7 +438,10 @@ def confirm_disc_title_still(
     if disc_id is not None:
         from ripknife.map_agent import record_still_reject
 
-        record_still_reject(disc_id, title_index)
+        try:
+            record_still_reject(disc_id, title_index)
+        except (OSError, TypeError, ValueError):
+            pass
     return False
 
 

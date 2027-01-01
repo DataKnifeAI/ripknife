@@ -135,18 +135,30 @@ def extract_disc_still(
             shutil.rmtree(staging, ignore_errors=True)
         return b""
     mkv: Path | None = None
+    jpeg = b""
     try:
         deadline = time.monotonic() + wait_sec
         while time.monotonic() < deadline:
             mkv = _largest_mkv(staging)
-            if mkv is not None and mkv.stat().st_size >= min_bytes:
-                break
+            if mkv is not None:
+                try:
+                    size = mkv.stat().st_size
+                except OSError:
+                    size = 0
+                if size >= min_bytes:
+                    jpeg = extract_still(mkv, offset_sec=15)
+                    if jpeg:
+                        break
             if proc.poll() is not None:
                 mkv = _largest_mkv(staging)
+                if mkv is not None and not jpeg:
+                    jpeg = extract_still(mkv, offset_sec=15)
                 break
             time.sleep(0.2)
-        else:
-            mkv = _largest_mkv(staging)
+        return jpeg
+    except (OSError, TimeoutError, ValueError, TypeError, subprocess.SubprocessError):
+        return b""
+    finally:
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -157,18 +169,6 @@ def extract_disc_still(
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     pass
-        mkv = _largest_mkv(staging)
-        jpeg = b""
-        if mkv is not None:
-            jpeg = extract_still(mkv)
-            if not jpeg:
-                jpeg = extract_still(mkv, offset_sec=15)
-        return jpeg
-    except (OSError, TimeoutError, ValueError, TypeError, subprocess.SubprocessError):
-        return b""
-    finally:
-        if proc.poll() is None:
-            proc.kill()
         if own:
             shutil.rmtree(staging, ignore_errors=True)
 
@@ -183,7 +183,14 @@ def _largest_mkv(staging: Path) -> Path | None:
             continue
     if not found:
         return None
-    found.sort(key=lambda path: path.stat().st_size, reverse=True)
+
+    def size_of(path: Path) -> int:
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+
+    found.sort(key=size_of, reverse=True)
     return found[0]
 
 

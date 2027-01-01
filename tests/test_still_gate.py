@@ -119,6 +119,9 @@ def test_pre_rip_disc_still_discard_skips(
         )
         is False
     )
+    from ripknife.map_agent import still_rejected_titles
+
+    assert still_rejected_titles("fringe-season-2-disc-3") == {5}
 
 
 def test_pre_rip_disc_still_empty_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
