@@ -360,21 +360,21 @@ def _maybe_copy(
 def confirm_still_or_quarantine(
     final: Path,
     label: str,
-    nas_share: Path | None,
+    show_dir: Path | None,
 ) -> bool:
     """True to copy. False after a still mismatch (file moved off Season N).
 
-    ``nas_share`` is the show folder (manifest ``nas.share``), so quarantine is
-    ``<show>/_rerip-still-mismatch/``.
+    ``show_dir`` is manifest ``nas.share`` (``Shows/<Show>`` or ``Anime/<Show>``).
+    Quarantine is ``<show>/_rerip-still-mismatch/``.
     """
     jpeg = ffmpeg_ops.extract_still(final)
     action = llm.verify_episode_still(label, jpeg)
     if action != "discard":
         return True
     logger.warning("still mismatch discard %s (%s)", final.name, label)
-    if nas_share is None:
+    if show_dir is None:
         return False
-    dest_dir = nas_share / "_rerip-still-mismatch"
+    dest_dir = show_dir / "_rerip-still-mismatch"
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / final.name
     shutil.move(str(final), str(dest))
