@@ -420,6 +420,11 @@ def validate_tv_tracks(
 
     missing = dominant_episode_titles_missing(manifest, scan_data)
     if missing:
+        from ripknife.map_agent import still_rejected_titles
+
+        rejected = still_rejected_titles(manifest.meta.id)
+        missing = [idx for idx in missing if idx not in rejected]
+    if missing:
         issues.append(
             TitleIssue(
                 "error",
@@ -467,6 +472,7 @@ def _tv_episode_cluster_indices(
 def dominant_episode_titles_missing(
     manifest: TvDiscManifest,
     scan_data: dict | ScanResult,
+    extra_covered: set[int] | None = None,
 ) -> list[int]:
     """Title indexes at the shared episode duration that the manifest does not rip.
 
@@ -501,6 +507,8 @@ def dominant_episode_titles_missing(
         if not cluster:
             return []
     tracked = {track.makemkv_title for track in manifest.tracks}
+    if extra_covered:
+        tracked |= extra_covered
     grouped: dict[tuple[int, int], list[int]] = {}
     for idx in cluster:
         if _weaker_twin_index(titles[idx], titles) is not None:

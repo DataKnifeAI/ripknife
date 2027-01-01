@@ -1136,6 +1136,8 @@ def _validated_manifest(
             if movie_err:
                 raise ValueError(movie_err)
             missing = dominant_episode_titles_missing(model, scan_data)
+            rejected = still_rejected_titles(model.meta.id)
+            missing = [idx for idx in missing if idx not in rejected]
             if missing:
                 listed = ", ".join(str(idx) for idx in missing)
                 raise ValueError(

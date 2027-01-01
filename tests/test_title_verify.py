@@ -8,6 +8,7 @@ from ripknife.makemkv import ScanResult, TitleInfo, pick_feature_title
 from ripknife.models import MovieManifest, TvDiscManifest
 from ripknife.title_verify import (
     analyze_obfuscation,
+    dominant_episode_titles_missing,
     format_title_issues,
     raise_on_errors,
     scan_title_hints,
@@ -143,6 +144,13 @@ def test_equal_length_tv_titles_must_all_be_tracks() -> None:
         for issue in validate_tv_tracks(covered, scan)
         if "missing episode titles" in issue.message
     ]
+
+
+def test_still_rejected_title_is_not_missing() -> None:
+    scan = _episode_cluster_scan()
+    one = _tv_manifest(makemkv_title=0)
+    assert 3 in dominant_episode_titles_missing(one, scan)
+    assert 3 not in dominant_episode_titles_missing(one, scan, extra_covered={3})
 
 
 def test_chapter_extract_skips_dominant_episode_check() -> None:
