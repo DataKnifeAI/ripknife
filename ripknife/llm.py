@@ -37,6 +37,8 @@ ENV_FAILURE_MODEL = "RIPKNIFE_LLM_FAILURE_MODEL"
 ENV_GAP_MODEL = "RIPKNIFE_LLM_GAP_MODEL"
 ENV_VERIFY_MODEL = "RIPKNIFE_LLM_VERIFY_MODEL"
 ENV_VISION_MODEL = "RIPKNIFE_LLM_VISION_MODEL"
+ENV_STILL_MODEL = "RIPKNIFE_LLM_STILL_MODEL"
+DEFAULT_STILL_MODEL = "z-ai/glm-5.3-flash"
 STOP = "stop"
 HTTP_TIMEOUT_SEC = 20
 # Map HTTP budget is longer than the 20s decision-call timeout. A TV-disc
@@ -62,6 +64,7 @@ _CALL_MODEL_ENV = {
     "gap": ENV_GAP_MODEL,
     "verify": ENV_VERIFY_MODEL,
     "vision": ENV_VISION_MODEL,
+    "still": ENV_STILL_MODEL,
 }
 
 FAILURE_ACTIONS = (
@@ -82,6 +85,10 @@ VERIFY_ACTIONS = (
     "keep",
     "discard",
     STOP,
+)
+STILL_ACTIONS = (
+    "keep",
+    "discard",
 )
 
 _IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
@@ -114,6 +121,11 @@ def resolve_model(env: Mapping[str, str] | None = None, call: str | None = None)
             chosen = str(source.get(specific) or "").strip()
             if chosen:
                 return chosen
+        if call == "still":
+            vision = str(source.get(ENV_VISION_MODEL) or "").strip()
+            if vision:
+                return vision
+            return DEFAULT_STILL_MODEL
     chosen = str(source.get(ENV_MODEL) or "").strip()
     if chosen:
         return chosen
@@ -183,6 +195,37 @@ def choose_verify_action(
         + f"Situation:\n{text}"
     )
     return _decide(prompt, VERIFY_ACTIONS, call="verify", env=env, opener=opener)
+
+
+def verify_episode_still(
+    label: str,
+    image: bytes,
+    *,
+    env: Mapping[str, str] | None = None,
+    opener: Opener | None = None,
+) -> str:
+    """Keep a matching still, or discard a wrong episode. Never a NAS copy."""
+    if not image:
+        return "keep"
+    if not _api_key(env):
+        return "keep"
+    prompt = (
+        load_skill("still").rstrip()
+        + f"\n\nAllowed: {', '.join(STILL_ACTIONS)}.\n"
+        + f"Labeled episode:\n{label}"
+    )
+    action = _decide(
+        prompt,
+        STILL_ACTIONS,
+        call="still",
+        image=image,
+        image_media_type="image/jpeg",
+        env=env,
+        opener=opener,
+    )
+    if action == STOP:
+        return "keep"
+    return action
 
 
 def _api_key(env: Mapping[str, str] | None) -> str:

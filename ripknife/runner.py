@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ripknife import ffmpeg_ops
+from ripknife import ffmpeg_ops, llm
 from ripknife.logging_setup import (
     PROCESS_RIP,
     log_copy_result,
@@ -357,6 +357,27 @@ def _maybe_copy(
         log_copy_result(False, final.name, dest)
 
 
+def confirm_still_or_quarantine(
+    final: Path,
+    label: str,
+    nas_share: Path | None,
+) -> bool:
+    """True to copy. False after a still mismatch (file moved off Season N)."""
+    jpeg = ffmpeg_ops.extract_still(final)
+    action = llm.verify_episode_still(label, jpeg)
+    if action != "discard":
+        return True
+    logger.warning("still mismatch discard %s (%s)", final.name, label)
+    if nas_share is None:
+        return False
+    dest_dir = nas_share / "_rerip-still-mismatch"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / final.name
+    shutil.move(str(final), str(dest))
+    logger.info("quarantine %s -> %s", final.name, dest)
+    return False
+
+
 def _postprocess_ripped(
     ripped: Path,
     staging: Path,
@@ -666,6 +687,10 @@ def rip_tv_disc(
                         interim = split_dir / f"part_{out_cfg.episode}.mkv"
                         shutil.move(str(interim), str(final))
                         ffmpeg_ops.set_container_title(final, out_cfg.title)
+                        if not confirm_still_or_quarantine(
+                            final, out_cfg.title, nas_share
+                        ):
+                            continue
                         dur = ffmpeg_ops.probe_duration(final)
                         label = f"{track_season(manifest, track)}x{out_cfg.episode}"
                         stats.episodes_written.append(label)
@@ -897,6 +922,10 @@ def rip_tv_disc(
                         on_progress=_on_extract_progress,
                     )
                     ffmpeg_ops.set_container_title(final, track.title or "")
+                    if not confirm_still_or_quarantine(
+                        final, track.title or "", nas_share
+                    ):
+                        return
                     clear_rip_progress()
                     dur = ffmpeg_ops.probe_duration(final)
                     stats.episodes_written.append(f"{season}x{track.episode}")
@@ -958,6 +987,8 @@ def rip_tv_disc(
                 dur = ffmpeg_ops.probe_duration(ripped)
                 shutil.move(str(ripped), str(final))
                 ffmpeg_ops.set_container_title(final, title)
+                if not confirm_still_or_quarantine(final, title, nas_share):
+                    return
                 stats.episodes_written.append(f"{season}x{ep}")
                 logger.info("  %ss -> %s", dur, final.name)
                 if scan_result is not None:
