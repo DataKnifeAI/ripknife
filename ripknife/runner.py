@@ -1074,8 +1074,9 @@ def rip_tv_disc(
                 if idx in tried:
                     nxt = next_same_duration_title(titles, idx, tried)
                     if nxt is None:
+                        stats.still_discards += 1
                         raise RuntimeError(
-                            f"still mismatch title {idx} ({title}); no recover title"
+                            f"still mismatch title {idx} ({title}); held for debug"
                         )
                     idx = nxt
                 while True:
