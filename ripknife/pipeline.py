@@ -774,6 +774,14 @@ def step_write_pending(
         if decoys:
             meta["decoy_indices"] = decoys
     meta_json.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        from ripknife.ffmpeg_ops import write_hour_stills
+
+        write_hour_stills(
+            device,
+            list(scan_data.get("titles") or []),
+            PENDING_DIR / f"{scan_json.stem}.stills",
+        )
     return PendingDisc(
         disc_id=disc_id,
         disc_name=disc_name,

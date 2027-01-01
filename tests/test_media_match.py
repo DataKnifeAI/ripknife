@@ -242,6 +242,40 @@ def test_episode_assignment_keeps_longest_episode_when_runtimes_differ() -> None
     ]
 
 
+def test_overlay_still_identities_moves_title_onto_missing_episode() -> None:
+    assigned = [
+        media_match._assignment_row(0, 2637, [(9, "Snakehead", 44)]),
+        media_match._assignment_row(1, 2637, [(10, "Grey Matters", 44)]),
+        media_match._assignment_row(6, 2608, [(12, "Johari Window", 44)]),
+    ]
+    episodes = [
+        (9, "Snakehead", 44),
+        (10, "Grey Matters", 44),
+        (12, "Johari Window", 44),
+    ]
+    out = media_match.overlay_still_identities(assigned, {6: 10}, episodes)
+    pairs = [(item["index"], item["episode"]) for item in out]
+    assert (6, 10) in pairs
+    assert (1, 10) not in pairs
+
+
+def test_still_ids_for_unused_requires_unique_keep(tmp_path: Path) -> None:
+    dest = tmp_path / "stills"
+    dest.mkdir()
+    (dest / "1.jpg").write_bytes(b"a")
+    (dest / "6.jpg").write_bytes(b"b")
+
+    def verify(name: str, jpeg: bytes) -> str:
+        if name == "Grey Matters" and jpeg == b"b":
+            return "keep"
+        return "discard"
+
+    found = media_match.still_ids_for_unused(
+        dest, [(10, "Grey Matters", 44)], verify=verify
+    )
+    assert found == {6: 10}
+
+
 def test_episode_assignment_keeps_hour_episodes_off_the_finale() -> None:
     """A 58-minute title is not the 90-minute finale, and a 68-minute title is the pilot."""
     scan = {
