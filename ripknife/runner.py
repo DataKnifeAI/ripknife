@@ -421,6 +421,27 @@ def confirm_still_or_quarantine(
     return False
 
 
+def confirm_disc_title_still(
+    device: str,
+    title_index: int,
+    label: str,
+    disc_id: str | None = None,
+) -> bool:
+    """True to rip. False when a disc still already mismatches the label."""
+    jpeg = ffmpeg_ops.extract_disc_still(device, title_index)
+    if not jpeg:
+        return True
+    action = llm.verify_episode_still(label, jpeg)
+    if action != "discard":
+        return True
+    logger.warning("pre-rip still mismatch title %s (%s)", title_index, label)
+    if disc_id is not None:
+        from ripknife.map_agent import record_still_reject
+
+        record_still_reject(disc_id, title_index)
+    return False
+
+
 def _postprocess_ripped(
     ripped: Path,
     staging: Path,
@@ -1050,6 +1071,27 @@ def rip_tv_disc(
                         )
                     idx = nxt
                 while True:
+                    if not confirm_disc_title_still(
+                        manifest.meta.device,
+                        idx,
+                        title,
+                        disc_id=manifest.meta.id,
+                    ):
+                        stats.still_discards += 1
+                        tried.add(idx)
+                        nxt = next_same_duration_title(titles, idx, tried)
+                        if nxt is None:
+                            raise RuntimeError(
+                                f"still mismatch title {idx} ({title}); no recover title"
+                            )
+                        logger.warning(
+                            "pre-rip still recover title %s -> %s (%s)",
+                            idx,
+                            nxt,
+                            title,
+                        )
+                        idx = nxt
+                        continue
                     ripped = _rip_title_with_retry(
                         manifest, idx, staging, monitor, retry_cfg
                     )

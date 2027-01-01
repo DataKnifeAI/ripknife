@@ -7,6 +7,8 @@ import logging
 import re
 import shutil
 import subprocess
+import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -97,6 +99,72 @@ def extract_still(path: Path, *, offset_sec: int = STILL_OFFSET_SEC) -> bytes:
     if proc.returncode != 0 or not proc.stdout:
         return b""
     return bytes(proc.stdout)
+
+
+def extract_disc_still(
+    device: str,
+    title_index: int,
+    *,
+    staging: Path | None = None,
+    wait_sec: float = 60,
+    min_bytes: int = 32_000_000,
+) -> bytes:
+    """JPEG from a short MakeMKV sample of a disc title. Empty if it cannot sample."""
+    from ripknife.makemkv import MAKEMKV_BIN
+
+    own = staging is None
+    if staging is None:
+        staging = Path(tempfile.mkdtemp(prefix=".disc-still."))
+    staging.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        str(MAKEMKV_BIN),
+        "mkv",
+        "-r",
+        "--minlength=0",
+        device,
+        str(title_index),
+        str(staging),
+    ]
+    log_debug("$ %s", " ".join(cmd))
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        if own:
+            shutil.rmtree(staging, ignore_errors=True)
+        return b""
+    mkv: Path | None = None
+    try:
+        deadline = time.monotonic() + wait_sec
+        while time.monotonic() < deadline:
+            proc.poll()
+            found = [path for path in staging.glob("*.mkv") if path.is_file()]
+            found.sort(key=lambda path: path.stat().st_size, reverse=True)
+            if found and found[0].stat().st_size >= min_bytes:
+                mkv = found[0]
+                break
+            if proc.poll() is not None:
+                mkv = found[0] if found else None
+                break
+            time.sleep(0.2)
+        if mkv is None:
+            found = [path for path in staging.glob("*.mkv") if path.is_file()]
+            found.sort(key=lambda path: path.stat().st_size, reverse=True)
+            mkv = found[0] if found else None
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    jpeg = b""
+    if mkv is not None:
+        jpeg = extract_still(mkv)
+        if not jpeg:
+            jpeg = extract_still(mkv, offset_sec=15)
+    if own:
+        shutil.rmtree(staging, ignore_errors=True)
+    return jpeg
 
 
 def _probe_streams(path: Path) -> list[dict]:
