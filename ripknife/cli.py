@@ -715,8 +715,6 @@ def discdb_library(
     from ripknife.paths import SHOWS_NAS
 
     root = shows or SHOWS_NAS
-    if not root.is_dir() or str(root).startswith("/path/to/library"):
-        root = Path("/mnt/tn-sas/Shows")
     if not root.is_dir():
         console.print(f"no library at {root}")
         raise typer.Exit(code=1)

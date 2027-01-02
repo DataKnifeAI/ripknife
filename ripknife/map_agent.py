@@ -1377,6 +1377,7 @@ def run_map_agent(
                 f"discdb hit title={found['node'].get('title')!r} "
                 f"hash={disc_hash} assignments={len(assigns)}"
             )
+            match_ctx.discdb_assignments = assigns
             match_ctx.notes.append("discdb_hit")
         else:
             bundle = discdb.write_contribute_bundle(

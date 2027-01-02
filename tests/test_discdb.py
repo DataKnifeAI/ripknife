@@ -90,7 +90,12 @@ def test_write_contribute_bundle(tmp_path: Path) -> None:
     assert CONTRIBUTE_URL.startswith("https://thediscdb.com")
 
 
-def test_query_api_returns_none_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_media_match_context_exposes_discdb_assignments() -> None:
+    from ripknife.media_match import DiscShape, MediaMatchContext
+
+    ctx = MediaMatchContext(shape=DiscShape.TV)
+    ctx.discdb_assignments = [{"title_id": 4, "episode": 10, "name": "Grey Matters"}]
+    assert ctx.to_dict()["discdb_assignments"][0]["episode"] == 10
     from ripknife import discdb
 
     def boom(*_a, **_k):
