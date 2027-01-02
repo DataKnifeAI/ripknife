@@ -58,6 +58,22 @@ def cached_library_index(
                 prev_files = dict(raw["files"])
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             prev_files = {}
+
+    def index_from(files: dict[str, Any]) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for key, meta in files.items():
+            if not isinstance(meta, dict):
+                continue
+            digest = str(meta.get("md5") or "")
+            if digest:
+                out.setdefault(digest, []).append(Path(key).name)
+        return out
+
+    if not root.is_dir():
+        return index_from(prev_files)
+    paths = library_mkv_paths(root)
+    if not paths:
+        return index_from(prev_files)
     files_state: dict[str, Any] = {}
     index: dict[str, list[str]] = {}
     for path in library_mkv_paths(root):
@@ -126,6 +142,7 @@ def tv_payload_from_assignments(
     nas_share: str,
     titles: list[dict[str, Any]],
     assignments: list[dict[str, Any]],
+    missing_episodes: set[int] | None = None,
 ) -> dict[str, Any]:
     by_id = {
         int(row["title_id"]): row
@@ -134,8 +151,10 @@ def tv_payload_from_assignments(
     }
     tracks: list[dict[str, Any]] = []
     skips: list[dict[str, Any]] = []
-    seen_ep: set[int] = set()
+    seen_ep: set[tuple[int, int]] = set()
+    unmatched: list[int] = []
     slot = 1
+    season_n = int(season)
     for row in titles:
         try:
             idx = int(row["index"])
@@ -145,12 +164,13 @@ def tv_payload_from_assignments(
         hit = by_id.get(idx)
         if hit:
             ep = int(hit["episode"])
-            if ep in seen_ep:
+            key = (int(hit.get("season") or season_n), ep)
+            if key in seen_ep:
                 skips.append(
                     {"makemkv_title": idx, "reason": f"twin of episode {ep:02d}"}
                 )
                 continue
-            seen_ep.add(ep)
+            seen_ep.add(key)
             tracks.append(
                 {
                     "slot": slot,
@@ -162,11 +182,26 @@ def tv_payload_from_assignments(
             slot += 1
             continue
         if dur >= HOUR_MIN_SEC:
+            unmatched.append(idx)
+        else:
+            skips.append({"makemkv_title": idx, "reason": "extra"})
+    missing = sorted(set(missing_episodes or ()) - {ep for _s, ep in seen_ep})
+    if len(unmatched) == 1 and len(missing) == 1:
+        ep = missing[0]
+        tracks.append(
+            {
+                "slot": slot,
+                "makemkv_title": unmatched[0],
+                "episode": f"{ep:02d}",
+                "title": f"Episode {ep}",
+            }
+        )
+        slot += 1
+    else:
+        for idx in unmatched:
             skips.append(
                 {"makemkv_title": idx, "reason": "cuehash unlabeled hour title"}
             )
-        else:
-            skips.append({"makemkv_title": idx, "reason": "extra"})
     if not tracks:
         return {}
     return {
@@ -195,7 +230,7 @@ def tv_payload_from_assignments(
     }
 
 
-def media_from_record(record: dict[str, Any]) -> tuple[str, int]:
+def media_from_record(record: dict[str, Any]) -> tuple[str, int | None]:
     media = record.get("media") if isinstance(record.get("media"), dict) else {}
     show = str(media.get("title") or "").strip()
     season = media.get("season") if isinstance(media.get("season"), int) else None
@@ -205,9 +240,7 @@ def media_from_record(record: dict[str, Any]) -> tuple[str, int]:
             if isinstance(item, dict) and isinstance(item.get("season"), int):
                 season = item["season"]
                 break
-    if season is None:
-        season = 1
-    return show, int(season)
+    return show, season
 
 
 def try_cuehash_payload(
@@ -227,7 +260,7 @@ def try_cuehash_payload(
         rec = lookup_local(disc_hash)
     assignments: list[dict[str, Any]] = []
     show = ""
-    season = 1
+    season: int | None = None
     if rec:
         assignments = join_titles(titles, rec)
         show, season = media_from_record(rec)
@@ -236,10 +269,17 @@ def try_cuehash_payload(
         if assignments:
             season = int(assignments[0]["season"])
             show = show or Path(nas_share).name
-    if not assignments:
+    if not assignments or season is None:
         return {}
     if not show:
         show = Path(nas_share).name or "Unknown"
+    present: set[int] = set()
+    for path in library_mkv_paths(Path(nas_share) / f"Season {season}"):
+        parsed = parse_episode_filename(path.name)
+        if parsed and parsed["season"] == season:
+            present.add(int(parsed["episode"]))
+    nums = [int(a["episode"]) for a in assignments]
+    missing = set(range(min(nums), max(nums) + 1)) - present if nums else set()
     return tv_payload_from_assignments(
         disc_id=disc_id,
         disc_name=disc_name,
@@ -248,6 +288,7 @@ def try_cuehash_payload(
         nas_share=nas_share,
         titles=titles,
         assignments=assignments,
+        missing_episodes=missing,
     )
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from ripknife.cuehash_map import (
@@ -105,6 +106,45 @@ def test_apply_cuehash_hit_writes_manifest(tmp_path: Path) -> None:
         record=record,
     )
     assert dest == written[0]
+
+
+def test_missing_share_does_not_wipe_library_cache(tmp_path: Path) -> None:
+    from ripknife.cuehash_map import cached_library_index
+
+    cache = tmp_path / "library.json"
+    cache.write_text(
+        json.dumps({"files": {"/old.mkv": {"mtime": 1, "size": 2, "md5": "aaa"}}}) + "\n",
+        encoding="utf-8",
+    )
+    missing = tmp_path / "nope"
+    calls: list[Path] = []
+    got = cached_library_index(missing, cache, lambda p: calls.append(p) or b"")
+    assert calls == []
+    assert got["aaa"] == ["old.mkv"]
+    assert "aaa" in json.loads(cache.read_text())["files"]["/old.mkv"]["md5"]
+
+
+def test_one_unmatched_hour_fills_one_missing_episode() -> None:
+    titles = [
+        {"index": 1, "source_file": "a.mpls", "duration_sec": 2637},
+        {"index": 2, "source_file": "b.mpls", "duration_sec": 2637},
+    ]
+    assignments = [
+        {"title_id": 1, "season": 2, "episode": 16, "name": "Peter"},
+    ]
+    payload = tv_payload_from_assignments(
+        disc_id="d3",
+        disc_name="Fringe Season 2 Disc 3",
+        show="Fringe",
+        season=2,
+        nas_share="/nas/Fringe",
+        titles=titles,
+        assignments=assignments,
+        missing_episodes={17},
+    )
+    by_slot = {t["makemkv_title"]: t["episode"] for t in payload["tracks"]}
+    assert by_slot[1] == "16"
+    assert by_slot[2] == "17"
 
 
 def test_cached_library_index_skips_unchanged_files(tmp_path: Path) -> None:

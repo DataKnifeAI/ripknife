@@ -1413,28 +1413,30 @@ def run_map_agent(
     stills: dict[int, bytes] | None = None
     library_index: dict[str, list[str]] | None = None
     maps_dir = None
-    if disc_hash and local is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+    if disc_hash and not os.environ.get("PYTEST_CURRENT_TEST"):
         from ripknife.cuehash_map import cached_library_index
         from ripknife.ffmpeg_ops import extract_still_cluster, write_hour_stills
 
-        still_dir = scan_json.parent / f"{scan_json.stem}.stills"
-        try:
-            written = write_hour_stills(device or "dev:/dev/sr0", titles, still_dir)
-        except (OSError, RuntimeError, subprocess.SubprocessError):
-            written = {}
-        stills = {}
-        for idx, path in written.items():
+        assigns = discdb.join_titles(titles, local) if local else []
+        if local is None or not assigns:
+            still_dir = scan_json.parent / f"{scan_json.stem}.stills"
             try:
-                if path.is_file():
-                    stills[idx] = path.read_bytes()
-            except OSError:
-                continue
-        season_m = re.search(r"season\s+(\d+)", label, flags=re.IGNORECASE)
-        lib_root = share / f"Season {int(season_m.group(1))}" if season_m else share
-        cache = ROOT / "staging" / "cuehash-library" / f"{show_guess.replace(' ', '-').lower()}.json"
-        library_index = cached_library_index(lib_root, cache, extract_still_cluster)
-        dirs = discdb.db_dirs()
-        maps_dir = next((item for item in dirs if item.is_dir()), dirs[0] if dirs else None)
+                written = write_hour_stills(device or "dev:/dev/sr0", titles, still_dir)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                written = {}
+            stills = {}
+            for idx, path in written.items():
+                try:
+                    if path.is_file():
+                        stills[idx] = path.read_bytes()
+                except OSError:
+                    continue
+            season_m = re.search(r"season\s+(\d+)", label, flags=re.IGNORECASE)
+            lib_root = share / f"Season {int(season_m.group(1))}" if season_m else share
+            cache = ROOT / "staging" / "cuehash-library" / f"{show_guess.replace(' ', '-').lower()}.json"
+            library_index = cached_library_index(lib_root, cache, extract_still_cluster)
+            dirs = discdb.db_dirs()
+            maps_dir = next((item for item in dirs if item.is_dir()), None)
 
     dest = None
     if not os.environ.get("PYTEST_CURRENT_TEST"):
