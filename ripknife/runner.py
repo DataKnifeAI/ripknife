@@ -433,7 +433,7 @@ def confirm_disc_title_still(
     disc_id: str | None = None,
 ) -> bool:
     """True to rip. False when a disc still already mismatches the label."""
-    jpeg = ffmpeg_ops.extract_disc_still(device, title_index)
+    jpeg = ffmpeg_ops.extract_disc_still(device, title_index, wait_sec=180)
     if not jpeg:
         return True
     action = llm.verify_episode_still(label, jpeg)
