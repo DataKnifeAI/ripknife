@@ -421,6 +421,8 @@ def confirm_still_or_quarantine(
         )
         if hashed == "keep":
             return True
+        if hashed == "discard":
+            break
     logger.warning("still leftover %s (%s) identity=%s", final.name, label, hashed)
     if disc_id is not None and makemkv_title is not None:
         from ripknife.map_agent import record_still_reject

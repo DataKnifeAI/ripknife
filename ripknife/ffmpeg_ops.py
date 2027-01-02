@@ -108,12 +108,19 @@ def extract_still_cluster(
     deltas: tuple[int, ...] = (-8, 0, 8),
 ) -> bytes:
     """A few frames around the mark; skip tiny transitions; stay out of recap/preview."""
-    from ripknife.identity import first_solid_jpeg
+    from ripknife.identity import first_solid_jpeg, still_center
 
-    recap = 90
+    try:
+        duration = float(probe_duration(path))
+    except (OSError, RuntimeError, TypeError, ValueError, subprocess.CalledProcessError):
+        duration = 0.0
+    center = still_center(duration, preferred=float(center_sec))
+    recap = 90.0
     frames = []
     for d in deltas:
-        off = max(recap, center_sec + d)
+        off = int(max(0.0, min(duration or center, center + d)))
+        if duration > recap * 2:
+            off = int(max(recap, min(duration - recap, center + d)))
         frames.append(extract_still(path, offset_sec=off))
     return first_solid_jpeg(frames)
 

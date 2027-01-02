@@ -25,6 +25,20 @@ def first_solid_jpeg(jpegs: list[bytes]) -> bytes:
     return b""
 
 
+def still_center(
+    duration_sec: float,
+    preferred: float = 420.0,
+    recap: float = 90.0,
+    preview: float = 90.0,
+) -> float:
+    """Seek for identity stills. Short files use midpoint, not 7 min past EOF."""
+    if duration_sec <= 0:
+        return 0.0
+    if duration_sec < recap + preview + 30:
+        return max(0.0, duration_sec / 2.0)
+    return min(max(preferred, recap), duration_sec - preview)
+
+
 def decide_identity(
     jpeg: bytes,
     *,
