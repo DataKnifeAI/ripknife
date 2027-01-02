@@ -151,6 +151,27 @@ def test_first_copy_without_library_file_keeps(
     assert final.is_file()
 
 
+def test_tiny_first_copy_still_leftovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = tmp_path / "Fringe"
+    (show / "Season 2").mkdir(parents=True)
+    staging = tmp_path / "out"
+    staging.mkdir()
+    final = staging / "Fringe - 2x17 - Olivia.mkv"
+    final.write_bytes(b"mkv")
+    tiny = b"\xff\xd8" + b"x" * 100
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.extract_still_cluster", lambda *_a, **_k: tiny
+    )
+    monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
+    ok = confirm_still_or_quarantine(
+        final, "Olivia", show, season=2, episode=17, disc_id="fringe-d4", makemkv_title=6
+    )
+    assert ok is False
+    assert not final.exists()
+
+
 def test_empty_first_copy_does_not_keep(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -163,9 +184,13 @@ def test_empty_first_copy_does_not_keep(
     monkeypatch.setattr(
         "ripknife.ffmpeg_ops.extract_still_cluster", lambda *_a, **_k: b""
     )
-    ok = confirm_still_or_quarantine(final, "Olivia", show, season=2, episode=17)
+    monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
+    ok = confirm_still_or_quarantine(
+        final, "Olivia", show, season=2, episode=17, disc_id="fringe-d4", makemkv_title=6
+    )
     assert ok is False
     assert not final.exists()
+    assert list((show / "_rerip-still-mismatch").glob("*.mkv"))
 
 
 def test_pre_rip_disc_still_does_not_block() -> None:

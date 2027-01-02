@@ -443,9 +443,19 @@ def confirm_still_or_quarantine(
     for offset in extra_offsets:
         checks.append(ffmpeg_ops.extract_still_cluster(final, center_sec=offset))
     if first_copy:
-        if first_solid_jpeg(checks):
-            return True
         hashed = "unknown"
+        for jpeg in checks:
+            hashed = decide_identity(
+                jpeg,
+                expected_md5=expected_still_md5,
+                library_jpeg=None,
+            )
+            if hashed == "keep":
+                return True
+            if hashed == "discard":
+                break
+        if hashed != "discard" and first_solid_jpeg(checks):
+            return True
         logger.warning("still leftover %s (%s) identity=empty-first-copy", final.name, label)
     else:
         library_jpeg = None
