@@ -42,6 +42,8 @@ from ripknife.youtube import youtube_app
 
 app = typer.Typer(no_args_is_help=True, help="Config-driven MakeMKV disc ripping")
 app.add_typer(recover_app, name="recover")
+makemkv_app = typer.Typer(no_args_is_help=True, help="Check or update ~/.local/bin/makemkvcon")
+app.add_typer(makemkv_app, name="makemkv")
 # No name: flatten so the command is `ripknife youtube URL`, not a nested group.
 app.add_typer(youtube_app)
 console = Console(stderr=True)
@@ -594,6 +596,57 @@ def plexmatch(
 
     path = write_local_plexmatch(show_dir, title=title, year=year)
     console.print(f"[green]OK[/green] {path}")
+
+
+@makemkv_app.command("check")
+def makemkv_check() -> None:
+    """Print installed vs latest MakeMKV. Exit 2 when behind."""
+    from ripknife.makemkv_update import installed_version, latest_version
+    from ripknife.paths import MAKEMKV_BIN
+
+    current = installed_version()
+    try:
+        latest = latest_version()
+    except (OSError, TimeoutError, ValueError, TypeError):
+        latest = None
+    console.print(f"binary  {MAKEMKV_BIN}")
+    console.print(f"installed  {current or 'missing'}")
+    console.print(f"latest     {latest or 'unknown'}")
+    if current is None:
+        raise typer.Exit(code=1)
+    if latest is None:
+        raise typer.Exit(code=1)
+    if current != latest:
+        console.print("[yellow]behind[/yellow]")
+        raise typer.Exit(code=2)
+    console.print("[green]up to date[/green]")
+
+
+@makemkv_app.command("update")
+def makemkv_update_cmd(
+    source: Annotated[
+        Optional[Path],
+        typer.Option("--from", help="makemkvcon binary to install into ~/.local/bin"),
+    ] = None,
+) -> None:
+    """Replace ~/.local/bin/makemkvcon. Refuses while makemkvcon is running."""
+    from ripknife.makemkv_update import install_binary, latest_version
+    from ripknife.paths import MAKEMKV_BIN
+
+    if source is None:
+        try:
+            listed = latest_version() or "unknown"
+        except (OSError, TimeoutError, ValueError, TypeError):
+            listed = "unknown"
+        console.print("Pass --from /path/to/makemkvcon (AUR pkg usr/bin/makemkvcon).")
+        console.print(f"Latest listed: {listed}")
+        raise typer.Exit(code=1)
+    try:
+        install_binary(source, MAKEMKV_BIN)
+    except (OSError, RuntimeError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(f"[green]OK[/green] {MAKEMKV_BIN}")
 
 
 def main() -> None:
