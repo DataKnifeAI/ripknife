@@ -266,6 +266,20 @@ def test_log_stage_and_progress_write_pipeline_log(
     assert "6x22 The Card" in text
 
 
+def test_log_stage_mirrors_operator_pipeline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    log_root = tmp_path / "logs"
+    op = tmp_path / "var" / "pipeline.log"
+    op.parent.mkdir(parents=True)
+    _patch_log_paths(monkeypatch, log_root)
+    monkeypatch.setenv("RIPKNIFE_OPERATOR_PIPELINE", str(op))
+    logging_setup.log_stage("CUEHASH", process="insert", detail="hash=ABC lookup=miss")
+    text = op.read_text(encoding="utf-8")
+    assert "CUEHASH" in text
+    assert "lookup=miss" in text
+
+
 def test_log_stage_process_prefix_distinguishes_insert_vs_rip(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
