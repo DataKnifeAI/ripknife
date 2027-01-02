@@ -113,7 +113,13 @@ def extract_still_cluster(
     try:
         duration = float(probe_duration(path))
     except (OSError, RuntimeError, TypeError, ValueError, subprocess.CalledProcessError):
-        duration = 0.0
+        duration = -1.0
+    if duration <= 0:
+        center = float(center_sec)
+        frames = [
+            extract_still(path, offset_sec=max(0, int(center + d))) for d in deltas
+        ]
+        return first_solid_jpeg(frames)
     center = still_center(duration, preferred=float(center_sec))
     recap = 90.0
     frames = []
