@@ -34,7 +34,9 @@ def eng_channels(row: dict[str, Any]) -> int:
         if not isinstance(audio, dict):
             continue
         lang = str(audio.get("language") or "").lower()
-        if lang.startswith("por") or (lang and not lang.startswith("eng")):
+        if lang.startswith("por"):
+            continue
+        if lang and not lang.startswith("eng"):
             continue
         try:
             best = max(best, int(audio.get("channels") or 0))
@@ -183,6 +185,7 @@ def tv_payload_from_assignments(
     slot = 1
     season_n = int(season)
     names = episode_names or {}
+    track_by_ep: dict[tuple[int, int], dict[str, Any]] = {}
     by_scan = {}
     for row in titles:
         try:
@@ -200,19 +203,21 @@ def tv_payload_from_assignments(
             ep = int(hit["episode"])
             key = (int(hit.get("season") or season_n), ep)
             if key in seen_ep:
-                existing = next(
-                    (t for t in tracks if t.get("episode") == f"{ep:02d}"),
-                    None,
-                )
+                existing = track_by_ep.get(key)
                 if existing is not None:
-                    old_row = by_scan.get(int(existing["makemkv_title"]), {})
+                    try:
+                        old_idx = int(existing["makemkv_title"])
+                    except (KeyError, TypeError, ValueError):
+                        old_idx = -1
+                    old_row = by_scan.get(old_idx, {})
                     if eng_channels(row) > eng_channels(old_row):
-                        skips.append(
-                            {
-                                "makemkv_title": int(existing["makemkv_title"]),
-                                "reason": f"weaker mix of episode {ep:02d}",
-                            }
-                        )
+                        if old_idx >= 0:
+                            skips.append(
+                                {
+                                    "makemkv_title": old_idx,
+                                    "reason": f"weaker mix of episode {ep:02d}",
+                                }
+                            )
                         existing["makemkv_title"] = idx
                         continue
                 skips.append(
@@ -226,14 +231,14 @@ def tv_payload_from_assignments(
                 )
                 continue
             seen_ep.add(key)
-            tracks.append(
-                {
-                    "slot": slot,
-                    "makemkv_title": idx,
-                    "episode": f"{ep:02d}",
-                    "title": title,
-                }
-            )
+            track = {
+                "slot": slot,
+                "makemkv_title": idx,
+                "episode": f"{ep:02d}",
+                "title": title,
+            }
+            tracks.append(track)
+            track_by_ep[key] = track
             slot += 1
             continue
         if dur >= HOUR_MIN_SEC:

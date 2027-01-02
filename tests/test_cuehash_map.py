@@ -186,6 +186,36 @@ def test_prefers_english_5ch_twin_over_stereo() -> None:
     assert skips[0].startswith("weaker mix")
 
 
+def test_twin_upgrade_does_not_cross_season() -> None:
+    titles = [
+        {
+            "index": 0,
+            "duration_sec": 2646,
+            "audio": [{"language": "eng", "channels": 2}],
+        },
+        {
+            "index": 1,
+            "duration_sec": 2646,
+            "audio": [{"language": "eng", "channels": 6}],
+        },
+    ]
+    payload = tv_payload_from_assignments(
+        disc_id="d",
+        disc_name="x",
+        show="Fringe",
+        season=2,
+        nas_share="/nas/Fringe",
+        titles=titles,
+        assignments=[
+            {"title_id": 0, "season": 1, "episode": 13, "name": "The Same Old Story"},
+            {"title_id": 1, "season": 2, "episode": 13, "name": "What Lies Below"},
+        ],
+    )
+    by_id = {t["makemkv_title"]: t["title"] for t in payload["tracks"]}
+    assert by_id[0] == "The Same Old Story"
+    assert by_id[1] == "What Lies Below"
+
+
 def test_one_unmatched_hour_skips_without_real_title() -> None:
     from ripknife.cuehash_map import tv_payload_from_assignments
 
