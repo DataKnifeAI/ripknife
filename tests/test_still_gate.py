@@ -181,7 +181,7 @@ def test_library_hash_match_skips_llm(tmp_path: Path, monkeypatch: pytest.Monkey
     assert final.is_file()
 
 
-def test_library_hash_mismatch_discards_without_llm(
+def test_library_hash_mismatch_uses_llm(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     show = tmp_path / "Fringe"
@@ -202,5 +202,5 @@ def test_library_hash_mismatch_discards_without_llm(
     ok = confirm_still_or_quarantine(
         final, "Of Human Action", show, season=2, episode=7
     )
-    assert ok is False
-    assert not final.exists()
+    assert ok is True
+    assert final.is_file()

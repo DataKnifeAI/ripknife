@@ -27,10 +27,10 @@ def decide_identity(
     got = still_md5(jpeg)
     if expected_md5 and got.lower() == expected_md5.strip().lower():
         return "keep"
-    if library_jpeg:
-        if still_md5(library_jpeg) == got:
-            return "keep"
+    if expected_md5:
         return "discard"
+    if library_jpeg and still_md5(library_jpeg) == got:
+        return "keep"
     return "unknown"
 
 
@@ -40,7 +40,7 @@ def library_episode_path(show_dir: Path | None, season: int | None, episode: int
     folder = show_dir / f"Season {season}"
     if not folder.is_dir():
         return None
-    needle = re.compile(rf"(?:^|[^\d]){season}x{episode:02d}[^\d]")
+    needle = re.compile(rf"(?:^|[^\d]){season}x{int(episode):02d}(?:[^\d]|$)")
     hits = [
         path
         for path in folder.glob("*.mkv")
