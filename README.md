@@ -45,6 +45,8 @@ The installer is only Ripknife. The pipeline also needs:
 
 Optional: OpenRouter key for Cuehash vision **hints** only. `yt-dlp` for the YouTube path. `ddrescue` for damaged-disc recovery.
 
+**Keys:** MakeMKV needs `app_Key` in `~/.MakeMKV/settings.conf` (beta key or a purchased license). Ripknife and Cuehash do not. OpenRouter is optional and is not a disc license.
+
 ## Developer
 
 ```bash
