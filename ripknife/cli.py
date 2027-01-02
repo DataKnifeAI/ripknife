@@ -756,6 +756,40 @@ def discdb_contribute(
     console.print(f"submit {discdb.CONTRIBUTE_URL}  (Chrome/Edge, GitHub login, no video)")
 
 
+CUEHASH_GIT = "https://github.com/DataKnifeAI/cuehash.git"
+
+
+@discdb_app.command("pull")
+def discdb_pull(
+    dest: Annotated[
+        Optional[Path],
+        typer.Option("--dest", help="Checkout path (default: sibling cuehash or RIPKNIFE_CUEHASH)"),
+    ] = None,
+) -> None:
+    """Clone or fast-forward DataKnifeAI/cuehash. Does not upload."""
+    import os
+    import subprocess
+
+    from ripknife.paths import config_search_dirs
+
+    target = dest
+    if target is None:
+        raw = str(os.environ.get("RIPKNIFE_CUEHASH") or "").strip()
+        target = Path(raw) if raw else None
+    if target is None:
+        dirs = config_search_dirs()
+        target = (dirs[0].parent / "cuehash") if dirs else Path.home() / ".local/share/cuehash"
+    if (target / ".git").is_dir():
+        proc = subprocess.run(["git", "-C", str(target), "pull", "--ff-only"], check=False)
+        if proc.returncode != 0:
+            raise typer.Exit(code=1)
+    else:
+        proc = subprocess.run(["git", "clone", "--depth", "1", CUEHASH_GIT, str(target)], check=False)
+        if proc.returncode != 0:
+            raise typer.Exit(code=1)
+    console.print(f"cuehash {target / 'discs'}")
+
+
 def main() -> None:
     configure_process_tmp()
     app()
