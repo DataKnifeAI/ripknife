@@ -33,6 +33,7 @@ from ripknife.skills import read_skill, skill_path
 from ripknife.title_verify import dominant_episode_titles_missing, validate_tv_tracks
 
 MAP_LOG = LOG_ROOT / "map.log"
+CUEHASH_LOG = LOG_ROOT / "cuehash.log"
 READY_DIR = ROOT / "staging" / "ready"
 WORKFLOW = skill_path("map")
 
@@ -128,6 +129,35 @@ def append_map_log(message: str) -> None:
     MAP_LOG.parent.mkdir(parents=True, exist_ok=True)
     with MAP_LOG.open("a", encoding="utf-8") as handle:
         handle.write(_utc_log_line(message) + "\n")
+
+
+def append_cuehash_log(message: str) -> None:
+    """Cuehash lookup/light-map: cuehash.log, map.log, and pipeline.log."""
+    line = _utc_log_line(message)
+    append_map_log(message)
+    CUEHASH_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with CUEHASH_LOG.open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+    try:
+        from ripknife.logging_setup import PROCESS_INSERT, log_progress, log_stage
+
+        if message.startswith("CUEHASH sample title="):
+            log_progress(
+                "CUEHASH",
+                0,
+                0,
+                process=PROCESS_INSERT,
+                detail=message.removeprefix("CUEHASH ").strip(),
+            )
+            return
+        stage = "CUEHASH"
+        if message.startswith("CUEHASH_MAP"):
+            stage = "CUEHASH_MAP"
+        elif message.startswith("CUEHASH_MISS"):
+            stage = "CUEHASH_MISS"
+        log_stage(stage, process=PROCESS_INSERT, detail=message)
+    except (OSError, RuntimeError, ImportError, TypeError, ValueError):
+        return
 
 
 def agent_output_log_path(disc_id: str) -> Path:
@@ -1369,24 +1399,32 @@ def run_map_agent(
     from ripknife.nas import nas_share_for
 
     titles = [t for t in (scan_data.get("titles") or []) if isinstance(t, dict)]
-    mount = discdb.disc_mount_root(str(scan_data.get("disc_name") or ""))
+    label = str(scan_data.get("disc_name") or scan_name or "")
+    from ripknife.paths import disc_dev
+
+    tray = disc_dev(device or "dev:/dev/sr0")
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        mount = discdb.disc_mount_root(label or None)
+    else:
+        mount = discdb.ensure_tray_mounted(device=tray, label=label or None)
     disc_hash = discdb.content_hash_from_root(mount) if mount else None
     local = discdb.lookup_local(disc_hash) if disc_hash else None
     if disc_hash:
+        append_cuehash_log(
+            f"CUEHASH hash={disc_hash} mount={mount} lookup={'hit' if local else 'miss'}"
+        )
         if local:
             assigns = discdb.join_titles(titles, local)
-            append_map_log(
-                f"bd-match local hash={disc_hash} assignments={len(assigns)}"
-            )
+            append_cuehash_log(f"CUEHASH join assignments={len(assigns)}")
             match_ctx.discdb_assignments = assigns
             match_ctx.notes.append("bd_match_local")
         else:
             found = discdb.find_disc(discdb.query_api(disc_hash), disc_hash)
             if found:
                 assigns = discdb.join_titles(titles, found["disc"])
-                append_map_log(
-                    f"discdb hit title={found['node'].get('title')!r} "
-                    f"hash={disc_hash} assignments={len(assigns)}"
+                append_cuehash_log(
+                    f"CUEHASH discdb hit title={found['node'].get('title')!r} "
+                    f"assignments={len(assigns)}"
                 )
                 match_ctx.discdb_assignments = assigns
                 match_ctx.notes.append("discdb_hit")
@@ -1397,16 +1435,25 @@ def run_map_agent(
                     content_hash=disc_hash,
                     titles=titles,
                 )
-                append_map_log(f"discdb miss hash={disc_hash} contribute={bundle}")
+                append_cuehash_log(f"CUEHASH discdb miss contribute={bundle}")
                 match_ctx.notes.append("discdb_miss")
     else:
-        append_map_log("discdb skip (no mount hash)")
+        append_cuehash_log("CUEHASH no mount hash (tray not UDF-mounted)")
 
-    label = str(scan_data.get("disc_name") or scan_name or "")
     show_guess = re.sub(r"\s+season\s+\d+.*", "", label, flags=re.IGNORECASE).strip()
     show_guess = show_guess.replace("_", " ").strip() or "Unknown"
+    merged_env = merge_repo_env(None if env is None else dict(env))
+    shows_root = Path(
+        str(merged_env.get("RIPKNIFE_SHOWS_NAS") or os.environ.get("RIPKNIFE_SHOWS_NAS") or "")
+        or "/mnt/tn-sas/Shows"
+    )
     try:
-        share = nas_share_for(kind="tv_disc", animated=False, show=show_guess)
+        share = nas_share_for(
+            kind="tv_disc",
+            animated=False,
+            show=show_guess,
+            shows_root=shows_root,
+        )
     except ValueError:
         share = Path("/mnt/tn-sas/Shows") / show_guess
 
@@ -1420,9 +1467,18 @@ def run_map_agent(
         assigns = discdb.join_titles(titles, local) if local else []
         if local is None or not assigns:
             still_dir = scan_json.parent / f"{scan_json.stem}.stills"
+            append_cuehash_log(f"CUEHASH light-map sampling hours → {still_dir}")
             try:
-                written = write_hour_stills(device or "dev:/dev/sr0", titles, still_dir)
-            except (OSError, RuntimeError, subprocess.SubprocessError):
+                written = write_hour_stills(
+                    device or "dev:/dev/sr0",
+                    titles,
+                    still_dir,
+                    on_title=lambda idx, status: append_cuehash_log(
+                        f"CUEHASH sample title={idx} {status}"
+                    ),
+                )
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                append_cuehash_log(f"CUEHASH sample failed: {exc}")
                 written = {}
             stills = {}
             for idx, path in written.items():
@@ -1435,6 +1491,9 @@ def run_map_agent(
             lib_root = share / f"Season {int(season_m.group(1))}" if season_m else share
             cache = ROOT / "staging" / "cuehash-library" / f"{show_guess.replace(' ', '-').lower()}.json"
             library_index = cached_library_index(lib_root, cache, extract_still_cluster)
+            append_cuehash_log(
+                f"CUEHASH library {lib_root} stamps={sum(len(v) for v in library_index.values())} cache={cache}"
+            )
             dirs = discdb.db_dirs()
             maps_dir = next((item for item in dirs if item.is_dir()), None)
 
@@ -1453,10 +1512,10 @@ def run_map_agent(
             maps_dir=maps_dir,
         )
         if dest is not None:
-            append_map_log(f"CUEHASH_MAP {dest}")
+            append_cuehash_log(f"CUEHASH_MAP {dest}")
             return 0
         if disc_hash:
-            append_map_log(f"CUEHASH_MISS hash={disc_hash}")
+            append_cuehash_log(f"CUEHASH_MISS hash={disc_hash} (no unique library still)")
             if not background:
                 emit_map_alerts(
                     disc_id,

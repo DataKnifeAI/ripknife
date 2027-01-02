@@ -136,7 +136,7 @@ def extract_disc_still(
     title_index: int,
     *,
     staging: Path | None = None,
-    wait_sec: float = 90,
+    wait_sec: float = 480,
     min_bytes: int = 8_000_000,
 ) -> bytes:
     """JPEG from a short MakeMKV sample of a disc title. Empty if it cannot sample."""
@@ -180,8 +180,8 @@ def extract_disc_still(
                         dur = probe_duration(mkv)
                     except (OSError, TimeoutError, ValueError, TypeError, subprocess.SubprocessError):
                         dur = 0
-                    if dur >= 95:
-                        jpeg = extract_still(mkv, offset_sec=90)
+                    if identity_sample_ready(dur):
+                        jpeg = extract_still_cluster(mkv, center_sec=IDENTITY_STILL_SEC)
                         if jpeg:
                             break
             if proc.poll() is not None:
@@ -190,9 +190,7 @@ def extract_disc_still(
         if not jpeg:
             mkv = _largest_mkv(staging)
             if mkv is not None:
-                jpeg = extract_still(mkv, offset_sec=90)
-                if not jpeg:
-                    jpeg = extract_still(mkv, offset_sec=15)
+                jpeg = extract_still_cluster(mkv, center_sec=IDENTITY_STILL_SEC)
         return jpeg
     except (OSError, TimeoutError, ValueError, TypeError, subprocess.SubprocessError):
         return b""
@@ -233,12 +231,20 @@ def _largest_mkv(staging: Path) -> Path | None:
 
 
 _HOUR_STILL_MIN_SEC = 20 * 60
+IDENTITY_SAMPLE_MIN_SEC = 430.0
+IDENTITY_STILL_SEC = 420
+
+
+def identity_sample_ready(duration_sec: float) -> bool:
+    """True when a MakeMKV sample is long enough for the 7 min identity stamp."""
+    return duration_sec >= IDENTITY_SAMPLE_MIN_SEC
 
 
 def write_hour_stills(
     device: str,
     titles: list[dict],
     dest_dir: Path,
+    on_title: object | None = None,
 ) -> dict[int, Path]:
     """JPEG sidecars for episode-length titles. Skips extras under 20 minutes."""
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -256,12 +262,20 @@ def write_hour_stills(
         dest = dest_dir / f"{idx}.jpg"
         if dest.is_file() and dest.stat().st_size >= 4:
             written[idx] = dest
+            if callable(on_title):
+                on_title(idx, "cached")
             continue
-        jpeg = extract_disc_still(device, idx, wait_sec=180)
+        if callable(on_title):
+            on_title(idx, "mux")
+        jpeg = extract_disc_still(device, idx, wait_sec=480)
         if not jpeg:
+            if callable(on_title):
+                on_title(idx, "empty")
             continue
         dest.write_bytes(jpeg)
         written[idx] = dest
+        if callable(on_title):
+            on_title(idx, "ok")
     return written
 
 

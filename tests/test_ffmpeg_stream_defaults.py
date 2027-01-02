@@ -234,16 +234,16 @@ def test_extract_disc_still_samples_partial_mkv(
 
     offsets: list[int] = []
 
-    def fake_extract(path: Path, offset_sec: int = 15, **_k: object) -> bytes:
-        offsets.append(offset_sec)
+    def fake_cluster(path: Path, center_sec: int = 420, **_k: object) -> bytes:
+        offsets.append(int(center_sec))
         return b"\xff\xd8\xff\xd9" if path.suffix == ".mkv" else b""
 
     monkeypatch.setattr("ripknife.ffmpeg_ops.subprocess.Popen", fake_popen)
-    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", fake_extract)
-    monkeypatch.setattr("ripknife.ffmpeg_ops.probe_duration", lambda _p: 100)
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still_cluster", fake_cluster)
+    monkeypatch.setattr("ripknife.ffmpeg_ops.probe_duration", lambda _p: 430)
     jpeg = extract_disc_still("dev:/dev/sr0", 5, staging=tmp_path / "s", min_bytes=1, wait_sec=2)
     assert jpeg == b"\xff\xd8\xff\xd9"
-    assert offsets[:1] == [90]
+    assert offsets[:1] == [420]
 
 
 def test_extract_disc_still_matches_rip_minlength(
@@ -274,7 +274,7 @@ def test_extract_disc_still_matches_rip_minlength(
     assert "--minlength=300" in cmds[0]
 
 
-def test_extract_disc_still_does_not_keep_15s_until_wait_ends(
+def test_extract_disc_still_does_not_keep_short_sample_until_wait_ends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from ripknife.ffmpeg_ops import extract_disc_still
@@ -298,28 +298,24 @@ def test_extract_disc_still_does_not_keep_15s_until_wait_ends(
         def kill(self) -> None:
             return None
 
-    def fake_extract(path: Path, offset_sec: int = 15, **_k: object) -> bytes:
-        offsets.append(offset_sec)
-        if offset_sec == 90:
-            return b""
+    def fake_cluster(path: Path, center_sec: int = 420, **_k: object) -> bytes:
+        offsets.append(int(center_sec))
         return b"\xff\xd8\xff\xd9"
 
     monkeypatch.setattr(
         "ripknife.ffmpeg_ops.subprocess.Popen",
         lambda cmd, **_k: written.append(Path(cmd[-1])) or Proc(),
     )
-    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", fake_extract)
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still_cluster", fake_cluster)
     monkeypatch.setattr("ripknife.ffmpeg_ops.probe_duration", lambda _p: 100)
     jpeg = extract_disc_still(
         "dev:/dev/sr0", 0, staging=tmp_path / "s", min_bytes=1, wait_sec=0.6
     )
     assert jpeg == b"\xff\xd8\xff\xd9"
-    assert offsets.count(90) >= 2
-    assert offsets.count(15) == 1
-    assert offsets[-1] == 15
+    assert offsets[-1] == 420
 
 
-def test_extract_disc_still_waits_until_ninety_seconds_of_video(
+def test_extract_disc_still_waits_until_seven_minutes_of_video(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from ripknife import ffmpeg_ops
@@ -346,23 +342,23 @@ def test_extract_disc_still_waits_until_ninety_seconds_of_video(
 
     def fake_duration(path: Path) -> float:
         ticks["n"] += 1
-        return 30.0 if ticks["n"] < 3 else 100.0
+        return 30.0 if ticks["n"] < 3 else 430.0
 
-    def fake_extract(path: Path, offset_sec: int = 15, **_k: object) -> bytes:
-        offsets.append(offset_sec)
+    def fake_cluster(path: Path, center_sec: int = 420, **_k: object) -> bytes:
+        offsets.append(int(center_sec))
         return b"\xff\xd8\xff\xd9"
 
     monkeypatch.setattr(
         "ripknife.ffmpeg_ops.subprocess.Popen",
         lambda cmd, **_k: written.append(Path(cmd[-1])) or Proc(),
     )
-    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", fake_extract)
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still_cluster", fake_cluster)
     monkeypatch.setattr("ripknife.ffmpeg_ops.probe_duration", fake_duration)
     jpeg = ffmpeg_ops.extract_disc_still(
         "dev:/dev/sr0", 0, staging=tmp_path / "s", min_bytes=1, wait_sec=2
     )
     assert jpeg == b"\xff\xd8\xff\xd9"
-    assert offsets == [90]
+    assert offsets == [420]
 
 
 def test_write_hour_stills_skips_extras(

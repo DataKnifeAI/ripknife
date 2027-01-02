@@ -135,6 +135,29 @@ def test_local_store_roundtrip_and_lookup(tmp_path: Path) -> None:
     assert lookup_local("nope", tmp_path) is None
 
 
+def test_ensure_tray_mounted_calls_udisks_when_unmounted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife import discdb
+
+    calls: list[list[str]] = []
+    hits = {"n": 0}
+
+    def fake_root(label: str | None = None) -> Path | None:
+        hits["n"] += 1
+        return tmp_path if hits["n"] > 1 else None
+
+    def fake_run(cmd, **_kwargs):  # noqa: ANN001
+        calls.append(list(cmd))
+        return type("P", (), {"returncode": 0})()
+
+    monkeypatch.setattr(discdb, "disc_mount_root", fake_root)
+    monkeypatch.setattr("subprocess.run", fake_run)
+    got = discdb.ensure_tray_mounted("/dev/sr0", label="FRINGE")
+    assert got == tmp_path
+    assert calls and calls[0][:3] == ["udisksctl", "mount", "-b"]
+
+
 def test_db_dirs_env_and_sibling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from ripknife import discdb
 

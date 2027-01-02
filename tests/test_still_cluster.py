@@ -15,6 +15,14 @@ def test_first_solid_skips_tiny_transition() -> None:
     assert first_solid_jpeg([tiny, solid]) == solid
 
 
+def test_identity_sample_ready_is_seven_minutes() -> None:
+    from ripknife.ffmpeg_ops import identity_sample_ready
+
+    assert identity_sample_ready(90) is False
+    assert identity_sample_ready(180) is False
+    assert identity_sample_ready(430) is True
+
+
 def test_first_solid_empty_when_all_tiny() -> None:
     assert first_solid_jpeg([b"\xff\xd8tiny"]) == b""
 

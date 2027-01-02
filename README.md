@@ -53,7 +53,7 @@ Optional: OpenRouter key for Cuehash vision **hints** only. `yt-dlp` for the You
 git clone https://github.com/DataKnifeAI/ripknife.git && cd ripknife && make dev
 ```
 
-Logs in `logs/`. Stop with `make watch-stop`. Pipeline: [docs/](docs/agent.md). Agent rules: [AGENTS.md](AGENTS.md).
+Logs in `logs/` (or `/var/log/ripknife`): `pipeline.log`, `map.log`, **`cuehash.log`**. Cuehash lookup/samples also show as `=== STAGE [insert] CUEHASH ===` on `pipeline.log`. Stop with `make watch-stop`. Pipeline: [docs/](docs/agent.md). Agent rules: [AGENTS.md](AGENTS.md).
 
 ## License
 
