@@ -26,19 +26,15 @@ def parse_latest_version(html: str) -> str | None:
 
 
 def installed_version(bin_path: Path | None = None) -> str | None:
-    import subprocess
-
     path = bin_path or MAKEMKV_BIN
     if not path.is_file():
         return None
-    proc = subprocess.run(
-        ["strings", str(path)],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    return parse_installed_version(proc.stdout)
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    text = data.replace(b"\x00", b" ").decode("latin-1", errors="replace")
+    return parse_installed_version(text)
 
 
 def latest_version(url: str = HISTORY_URL) -> str | None:

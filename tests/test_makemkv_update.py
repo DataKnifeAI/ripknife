@@ -12,6 +12,14 @@ from ripknife.cli import app
 runner = CliRunner()
 
 
+def test_installed_version_reads_binary_without_strings(tmp_path: Path) -> None:
+    from ripknife.makemkv_update import installed_version
+
+    fake = tmp_path / "makemkvcon"
+    fake.write_bytes(b"junk\x00MakeMKV v2.1.0 linux(x64-release)\x00more")
+    assert installed_version(fake) == "2.1.0"
+
+
 def test_parse_installed_version_from_robot_banner() -> None:
     from ripknife.makemkv_update import parse_installed_version
 

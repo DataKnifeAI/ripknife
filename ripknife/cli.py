@@ -631,8 +631,12 @@ def makemkv_update_cmd(
     from ripknife.paths import MAKEMKV_BIN
 
     if source is None:
+        try:
+            listed = latest_version() or "unknown"
+        except (OSError, TimeoutError, ValueError, TypeError):
+            listed = "unknown"
         console.print("Pass --from /path/to/makemkvcon (AUR pkg usr/bin/makemkvcon).")
-        console.print(f"Latest listed: {latest_version() or 'unknown'}")
+        console.print(f"Latest listed: {listed}")
         raise typer.Exit(code=1)
     try:
         install_binary(source, MAKEMKV_BIN)
