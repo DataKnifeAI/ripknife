@@ -144,7 +144,6 @@ def test_first_copy_without_library_file_keeps(
     monkeypatch.setattr(
         "ripknife.ffmpeg_ops.extract_still_cluster", lambda *_a, **_k: SOLID
     )
-    monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
     ok = confirm_still_or_quarantine(
         final, "Olivia. In the Lab. With the Revolver.", show, season=2, episode=17
     )
@@ -285,3 +284,32 @@ def test_library_hash_mismatch_leftovers(
     )
     assert ok is False
     assert not final.exists()
+
+
+def test_avoid_title_indexes_includes_skips_and_rejects() -> None:
+    from ripknife.models import TvDiscManifest
+    from ripknife.runner import avoid_title_indexes
+
+    manifest = TvDiscManifest.model_validate(
+        {
+            "kind": "tv_disc",
+            "meta": {
+                "id": "fringe-season-2-disc-3",
+                "show": "Fringe",
+                "season": 2,
+                "disc_name": "Fringe Season 2 Disc 3",
+                "device": "dev:/dev/sr0",
+            },
+            "output": {"season_dir": "Season 2"},
+            "tracks": [
+                {"slot": 1, "makemkv_title": 1, "episode": "13", "title": "What Lies Below"},
+                {"slot": 2, "makemkv_title": 6, "episode": "17", "title": "Olivia"},
+            ],
+            "skips": [{"makemkv_title": 0, "reason": "weaker mix of episode 13"}],
+        }
+    )
+    got = avoid_title_indexes(manifest, 6, {5})
+    assert 0 in got
+    assert 1 in got
+    assert 5 in got
+    assert 6 not in got

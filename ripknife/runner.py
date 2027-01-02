@@ -118,6 +118,38 @@ _HOUR_MIN_SEC = 20 * 60
 _DURATION_SLACK_SEC = 30
 
 
+def _title_index(value: object) -> int | None:
+    try:
+        idx = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if idx < 0:
+        return None
+    return idx
+
+
+def avoid_title_indexes(
+    manifest: TvDiscManifest,
+    current: int,
+    rejected: set[int],
+) -> set[int]:
+    """MakeMKV titles we must not recover onto (other tracks, skips, still-rejects)."""
+    out: set[int] = set()
+    for other in manifest.tracks:
+        idx = _title_index(other.makemkv_title)
+        if idx is not None and idx != current:
+            out.add(idx)
+    for skip in manifest.skips:
+        idx = _title_index(skip.makemkv_title)
+        if idx is not None:
+            out.add(idx)
+    for raw in rejected:
+        idx = _title_index(raw)
+        if idx is not None:
+            out.add(idx)
+    return out
+
+
 def next_same_duration_title(
     titles: dict[int, object],
     current: int,
@@ -403,7 +435,7 @@ def confirm_still_or_quarantine(
     """
     if not copy_to_nas:
         return True
-    from ripknife.identity import decide_identity, library_episode_path
+    from ripknife.identity import decide_identity, first_solid_jpeg, library_episode_path
 
     lib = library_episode_path(show_dir, season, episode)
     first_copy = season is not None and episode is not None and lib is None
@@ -411,7 +443,7 @@ def confirm_still_or_quarantine(
     for offset in extra_offsets:
         checks.append(ffmpeg_ops.extract_still_cluster(final, center_sec=offset))
     if first_copy:
-        if any(jpeg for jpeg in checks):
+        if first_solid_jpeg(checks):
             return True
         hashed = "unknown"
         logger.warning("still leftover %s (%s) identity=empty-first-copy", final.name, label)
@@ -1079,19 +1111,12 @@ def rip_tv_disc(
             def _rip_direct_slot() -> None:
                 from ripknife.map_agent import still_rejected_titles
 
-                idx = track.makemkv_title
-                reserved = {
-                    other.makemkv_title
-                    for other in manifest.tracks
-                    if other.makemkv_title != track.makemkv_title
-                }
-                for skip in getattr(manifest, "skips", None) or []:
-                    try:
-                        reserved.add(int(skip.makemkv_title))
-                    except (TypeError, ValueError, AttributeError):
-                        continue
-                tried = set(reserved)
-                tried.update(still_rejected_titles(manifest.meta.id))
+                idx = _title_index(track.makemkv_title)
+                if idx is None:
+                    raise RuntimeError(f"invalid makemkv_title {track.makemkv_title!r}")
+                tried = avoid_title_indexes(
+                    manifest, idx, still_rejected_titles(manifest.meta.id)
+                )
                 titles = dict(scan_result.titles) if scan_result is not None else {}
                 if idx in tried:
                     nxt = next_same_duration_title(titles, idx, tried)
