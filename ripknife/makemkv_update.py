@@ -38,8 +38,11 @@ def installed_version(bin_path: Path | None = None) -> str | None:
 
 
 def latest_version(url: str = HISTORY_URL) -> str | None:
-    with urllib.request.urlopen(url, timeout=30) as resp:
-        html = resp.read().decode("utf-8", errors="replace")
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+    except (OSError, TimeoutError, ValueError, TypeError):
+        return None
     return parse_latest_version(html)
 
 

@@ -605,7 +605,10 @@ def makemkv_check() -> None:
     from ripknife.paths import MAKEMKV_BIN
 
     current = installed_version()
-    latest = latest_version()
+    try:
+        latest = latest_version()
+    except (OSError, TimeoutError, ValueError, TypeError):
+        latest = None
     console.print(f"binary  {MAKEMKV_BIN}")
     console.print(f"installed  {current or 'missing'}")
     console.print(f"latest     {latest or 'unknown'}")

@@ -34,7 +34,16 @@ def test_parse_latest_version_from_history() -> None:
     assert parse_latest_version(html) == "2.1.0"
 
 
-def test_check_reports_behind(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_latest_version_returns_none_on_network_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ripknife import makemkv_update
+
+    def boom(_url: str, timeout: int = 30):  # noqa: ARG001
+        raise OSError("offline")
+
+    monkeypatch.setattr(makemkv_update.urllib.request, "urlopen", boom)
+    assert makemkv_update.latest_version() is None
     from ripknife import makemkv_update
 
     monkeypatch.setattr(makemkv_update, "installed_version", lambda: "1.18.4")
