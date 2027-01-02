@@ -9,8 +9,8 @@ Insert a disc. Ripknife looks up a Cuehash map. If none exists, it muxes hours, 
 ```
 disc in
   → Cuehash lookup (discs/<CONTENTHASH>.json)
-      hit  → MakeMKV rip named titles → copy
-      miss → MakeMKV mux hours → Cuehash build → copy → save map
+      hit  → MakeMKV rip named titles (skip-if-exists) → copy
+      miss → 7 min samples + library stills → save map → remux holes only
 ```
 
 TV becomes one file per episode. Multi-disc movies are joined; only the join is copied.

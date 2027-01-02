@@ -1,0 +1,169 @@
+"""Cuehash lookup/light-map without the OpenRouter mapper."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ripknife.cuehash_map import (
+    assignments_from_stills,
+    parse_episode_filename,
+    tv_payload_from_assignments,
+)
+
+
+def test_parse_episode_filename() -> None:
+    got = parse_episode_filename("Fringe - 2x01 - A New Day in the Old Town.mkv")
+    assert got == {"season": 2, "episode": 1, "title": "A New Day in the Old Town"}
+
+
+def test_tv_payload_from_cuehash_assignments() -> None:
+    titles = [
+        {"index": 5, "source_file": "00001.mpls", "duration_sec": 2637},
+        {"index": 1, "source_file": "00002.mpls", "duration_sec": 2637},
+        {"index": 0, "source_file": "00001.mpls", "duration_sec": 2637},
+        {"index": 9, "source_file": "00055.mpls", "duration_sec": 340},
+    ]
+    assignments = [
+        {"title_id": 5, "season": 2, "episode": 1, "name": "A New Day in the Old Town"},
+        {"title_id": 1, "season": 2, "episode": 2, "name": "Night of Desirable Objects"},
+        {"title_id": 0, "season": 2, "episode": 1, "name": "A New Day in the Old Town"},
+    ]
+    payload = tv_payload_from_assignments(
+        disc_id="fringe-season-2-disc-1",
+        disc_name="Fringe Season 2 Disc 1",
+        show="Fringe",
+        season=2,
+        nas_share="/mnt/tn-sas/Shows/Fringe",
+        titles=titles,
+        assignments=assignments,
+    )
+    eps = [t["episode"] for t in payload["tracks"]]
+    assert eps == ["01", "02"]
+    reasons = {s["makemkv_title"]: s["reason"] for s in payload["skips"]}
+    assert 0 in reasons
+    assert 9 in reasons
+    assert payload["kind"] == "tv_disc"
+    assert payload["nas"]["share"] == "/mnt/tn-sas/Shows/Fringe"
+
+
+def test_assignments_from_unique_library_still() -> None:
+    titles = [{"index": 5, "source_file": "00001.mpls", "duration_sec": 2637}]
+    digest = "aaa111"
+    stills = {5: b"jpeg-bytes"}
+    index = {digest: ["Fringe - 2x01 - A New Day in the Old Town.mkv"]}
+    rows = assignments_from_stills(
+        titles,
+        stills,
+        index,
+        md5_of=lambda _jpeg: digest,
+    )
+    assert rows[0]["episode"] == 1
+    assert rows[0]["title_id"] == 5
+    assert rows[0]["name"] == "A New Day in the Old Town"
+
+
+def test_ambiguous_library_still_is_unlabeled() -> None:
+    titles = [{"index": 5, "source_file": "00001.mpls", "duration_sec": 2637}]
+    rows = assignments_from_stills(
+        titles,
+        {5: b"x"},
+        {"aaa": ["a.mkv", "b.mkv"]},
+        md5_of=lambda _jpeg: "aaa",
+    )
+    assert rows == []
+
+
+def test_apply_cuehash_hit_writes_manifest(tmp_path: Path) -> None:
+    from ripknife.cuehash_map import apply_cuehash_map
+    from ripknife.models import TvDiscManifest
+
+    record = {
+        "contentHash": "ABC",
+        "media": {"title": "Fringe", "season": 2},
+        "titles": [
+            {
+                "sourceFile": "00001.mpls",
+                "item": {"title": "A New Day in the Old Town", "season": 2, "episode": 1},
+            }
+        ],
+    }
+    written: list[Path] = []
+
+    def write(model: TvDiscManifest) -> Path:
+        dest = tmp_path / f"{model.meta.id}.yaml"
+        dest.write_text("ok", encoding="utf-8")
+        written.append(dest)
+        return dest
+
+    dest = apply_cuehash_map(
+        disc_id="fringe-s2-d1",
+        disc_name="Fringe Season 2 Disc 1",
+        titles=[{"index": 5, "source_file": "00001.mpls", "duration_sec": 2637}],
+        disc_hash="ABC",
+        nas_share="/mnt/tn-sas/Shows/Fringe",
+        write_manifest=write,
+        record=record,
+    )
+    assert dest == written[0]
+
+
+def test_missing_share_does_not_wipe_library_cache(tmp_path: Path) -> None:
+    from ripknife.cuehash_map import cached_library_index
+
+    cache = tmp_path / "library.json"
+    cache.write_text(
+        json.dumps({"files": {"/old.mkv": {"mtime": 1, "size": 2, "md5": "aaa"}}}) + "\n",
+        encoding="utf-8",
+    )
+    missing = tmp_path / "nope"
+    calls: list[Path] = []
+    got = cached_library_index(missing, cache, lambda p: calls.append(p) or b"")
+    assert calls == []
+    assert got["aaa"] == ["old.mkv"]
+    assert "aaa" in json.loads(cache.read_text())["files"]["/old.mkv"]["md5"]
+
+
+def test_one_unmatched_hour_fills_one_missing_episode() -> None:
+    titles = [
+        {"index": 1, "source_file": "a.mpls", "duration_sec": 2637},
+        {"index": 2, "source_file": "b.mpls", "duration_sec": 2637},
+    ]
+    assignments = [
+        {"title_id": 1, "season": 2, "episode": 16, "name": "Peter"},
+    ]
+    payload = tv_payload_from_assignments(
+        disc_id="d3",
+        disc_name="Fringe Season 2 Disc 3",
+        show="Fringe",
+        season=2,
+        nas_share="/nas/Fringe",
+        titles=titles,
+        assignments=assignments,
+        missing_episodes={17},
+    )
+    by_slot = {t["makemkv_title"]: t["episode"] for t in payload["tracks"]}
+    assert by_slot[1] == "16"
+    assert by_slot[2] == "17"
+
+
+def test_cached_library_index_skips_unchanged_files(tmp_path: Path) -> None:
+    from ripknife.cuehash_map import cached_library_index
+
+    lib = tmp_path / "Season 2"
+    lib.mkdir()
+    mkv = lib / "Fringe - 2x01 - A New Day in the Old Town.mkv"
+    mkv.write_bytes(b"x")
+    cache = tmp_path / "library.json"
+    calls: list[Path] = []
+
+    def hasher(path: Path) -> bytes:
+        calls.append(path)
+        return b"\xff\xd8" + b"J" * 20_000
+
+    first = cached_library_index(lib, cache, hasher, md5_of=lambda _j: "aaa")
+    assert calls == [mkv]
+    assert first["aaa"] == [mkv.name]
+    second = cached_library_index(lib, cache, hasher, md5_of=lambda _j: "aaa")
+    assert calls == [mkv]
+    assert second["aaa"] == [mkv.name]
