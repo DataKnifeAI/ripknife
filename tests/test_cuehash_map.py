@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from ripknife.cuehash_map import (
     assignments_from_stills,
     parse_episode_filename,
@@ -167,3 +169,13 @@ def test_cached_library_index_skips_unchanged_files(tmp_path: Path) -> None:
     second = cached_library_index(lib, cache, hasher, md5_of=lambda _j: "aaa")
     assert calls == [mkv]
     assert second["aaa"] == [mkv.name]
+
+
+def test_append_cuehash_log_writes_cuehash_and_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ripknife import map_agent
+
+    monkeypatch.setattr(map_agent, "MAP_LOG", tmp_path / "map.log")
+    monkeypatch.setattr(map_agent, "CUEHASH_LOG", tmp_path / "cuehash.log")
+    map_agent.append_cuehash_log("CUEHASH sample title=0 ok")
+    assert "CUEHASH sample title=0 ok" in (tmp_path / "cuehash.log").read_text(encoding="utf-8")
+    assert "CUEHASH sample title=0 ok" in (tmp_path / "map.log").read_text(encoding="utf-8")

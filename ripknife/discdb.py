@@ -105,6 +105,28 @@ def disc_mount_root(label: str | None = None) -> Path | None:
     return None
 
 
+def ensure_tray_mounted(
+    device: str = "/dev/sr0",
+    label: str | None = None,
+) -> Path | None:
+    """Return the UDF root, mounting the tray with udisksctl if needed."""
+    import subprocess
+
+    hit = disc_mount_root(label)
+    if hit is not None:
+        return hit
+    try:
+        subprocess.run(
+            ["udisksctl", "mount", "-b", device],
+            check=False,
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return disc_mount_root(label)
+    return disc_mount_root(label)
+
+
 def parse_episode(val: Any) -> tuple[int | None, int | None]:
     if isinstance(val, bool):
         return None, None

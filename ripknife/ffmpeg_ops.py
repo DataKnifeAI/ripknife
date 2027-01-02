@@ -239,6 +239,7 @@ def write_hour_stills(
     device: str,
     titles: list[dict],
     dest_dir: Path,
+    on_title: object | None = None,
 ) -> dict[int, Path]:
     """JPEG sidecars for episode-length titles. Skips extras under 20 minutes."""
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -256,12 +257,20 @@ def write_hour_stills(
         dest = dest_dir / f"{idx}.jpg"
         if dest.is_file() and dest.stat().st_size >= 4:
             written[idx] = dest
+            if callable(on_title):
+                on_title(idx, "cached")
             continue
+        if callable(on_title):
+            on_title(idx, "mux")
         jpeg = extract_disc_still(device, idx, wait_sec=180)
         if not jpeg:
+            if callable(on_title):
+                on_title(idx, "empty")
             continue
         dest.write_bytes(jpeg)
         written[idx] = dest
+        if callable(on_title):
+            on_title(idx, "ok")
     return written
 
 
