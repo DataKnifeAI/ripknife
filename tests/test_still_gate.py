@@ -118,44 +118,50 @@ def test_next_same_duration_exhausted_is_none() -> None:
 def test_keep_leaves_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     show = tmp_path / "Fringe"
-    season = show / "Season 2"
+    season = show / "Season 1"
     season.mkdir(parents=True)
-    final = season / "Fringe - 1x01 - Pilot.mkv"
-    final.write_bytes(b"mkv")
     monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: SOLID)
-    monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "keep")
-    ok = confirm_still_or_quarantine(final, "Pilot", show)
+    library = season / "Fringe - 1x01 - Pilot.mkv"
+    library.write_bytes(b"nas")
+    staging = tmp_path / "out"
+    staging.mkdir()
+    final = staging / "Fringe - 1x01 - Pilot.mkv"
+    final.write_bytes(b"mkv")
+    ok = confirm_still_or_quarantine(final, "Pilot", show, season=1, episode=1)
     assert ok is True
     assert final.is_file()
 
 
-def test_pre_rip_disc_still_discard_skips(
+def test_pre_rip_disc_still_does_not_block() -> None:
+    from ripknife.runner import confirm_disc_title_still
+
+    assert confirm_disc_title_still("dev:/dev/sr0", 5, "White Tulip") is True
+
+
+def test_pre_rip_disc_still_empty_keeps() -> None:
+    from ripknife.runner import confirm_disc_title_still
+
+    assert confirm_disc_title_still("dev:/dev/sr0", 5, "White Tulip") is True
+
+
+def test_unknown_leftovers_without_llm(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from ripknife.runner import confirm_disc_title_still
-
+    show = tmp_path / "Fringe"
+    season = show / "Season 2"
+    season.mkdir(parents=True)
+    final = season / "Fringe - 2x11 - Unearthed.mkv"
+    final.write_bytes(b"mkv")
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: SOLID)
     monkeypatch.setattr(
-        "ripknife.ffmpeg_ops.extract_disc_still",
-        lambda *_a, **_k: SOLID,
+        "ripknife.llm.verify_episode_still",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("llm should not run")),
     )
-    monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "discard")
     monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
-    assert (
-        confirm_disc_title_still(
-            "dev:/dev/sr0", 5, "White Tulip", disc_id="fringe-season-2-disc-3"
-        )
-        is False
-    )
-    from ripknife.map_agent import still_rejected_titles
-
-    assert still_rejected_titles("fringe-season-2-disc-3") == {5}
-
-
-def test_pre_rip_disc_still_empty_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
-    from ripknife.runner import confirm_disc_title_still
-
-    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_disc_still", lambda *_a, **_k: b"")
-    assert confirm_disc_title_still("dev:/dev/sr0", 5, "White Tulip") is True
+    ok = confirm_still_or_quarantine(final, "Unearthed", show, season=2, episode=11)
+    assert ok is False
+    assert not final.exists()
+    assert list((show / "_rerip-still-mismatch").glob("*.mkv"))
 
 
 def test_library_hash_match_skips_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -184,7 +190,7 @@ def test_library_hash_match_skips_llm(tmp_path: Path, monkeypatch: pytest.Monkey
     assert final.is_file()
 
 
-def test_library_hash_mismatch_uses_llm(
+def test_library_hash_mismatch_leftovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     show = tmp_path / "Fringe"
@@ -201,9 +207,12 @@ def test_library_hash_mismatch_uses_llm(
         return SOLID if path == library else SOLID_B
 
     monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", still)
-    monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "keep")
+    monkeypatch.setattr(
+        "ripknife.llm.verify_episode_still",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("llm should not run")),
+    )
     ok = confirm_still_or_quarantine(
         final, "Of Human Action", show, season=2, episode=7
     )
-    assert ok is True
-    assert final.is_file()
+    assert ok is False
+    assert not final.exists()

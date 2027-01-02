@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ripknife import ffmpeg_ops, llm
+from ripknife import ffmpeg_ops
 from ripknife.logging_setup import (
     PROCESS_RIP,
     log_copy_result,
@@ -397,7 +397,8 @@ def confirm_still_or_quarantine(
 ) -> bool:
     """True to copy. False after a still mismatch (file moved off Season N).
 
-    JPEG MD5 vs Cuehash / library remux is high confidence. Vision is fallback.
+    JPEG MD5 vs Cuehash / library remux is high confidence. No vision keep.
+    Unknown leftover for audit. Empty still does not stall.
     ``show_dir`` is manifest ``nas.share`` (``Shows/<Show>`` or ``Anime/<Show>``).
     Quarantine is ``<show>/_rerip-still-mismatch/``.
     """
@@ -417,15 +418,10 @@ def confirm_still_or_quarantine(
     )
     if hashed == "keep":
         return True
-    if hashed == "unknown":
-        for jpeg in checks:
-            action = llm.verify_episode_still(label, jpeg)
-            if action == "discard":
-                hashed = "discard"
-                break
-        else:
-            return True
-    logger.warning("still mismatch discard %s (%s)", final.name, label)
+    jpeg0 = checks[0] if checks else b""
+    if not jpeg0:
+        return True
+    logger.warning("still leftover %s (%s) identity=%s", final.name, label, hashed)
     if disc_id is not None and makemkv_title is not None:
         from ripknife.map_agent import record_still_reject
 
@@ -451,22 +447,9 @@ def confirm_disc_title_still(
     label: str,
     disc_id: str | None = None,
 ) -> bool:
-    """True to rip. False when a disc still already mismatches the label."""
-    jpeg = ffmpeg_ops.extract_disc_still(device, title_index, wait_sec=180)
-    if not jpeg:
-        return True
-    action = llm.verify_episode_still(label, jpeg)
-    if action != "discard":
-        return True
-    logger.warning("pre-rip still mismatch title %s (%s)", title_index, label)
-    if disc_id is not None:
-        from ripknife.map_agent import record_still_reject
-
-        try:
-            record_still_reject(disc_id, title_index)
-        except (OSError, TypeError, ValueError):
-            pass
-    return False
+    """True to rip. Pre-rip vision does not gate; post-rip hash leftovers instead."""
+    _ = (device, title_index, label, disc_id)
+    return True
 
 
 def _postprocess_ripped(

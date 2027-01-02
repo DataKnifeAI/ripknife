@@ -10,9 +10,7 @@ import hashlib
 import re
 from pathlib import Path
 
-
 MIN_JPEG_BYTES = 20_000
-CLUSTER_DELTAS = (-8, 0, 8)
 
 
 def still_md5(jpeg: bytes) -> str:

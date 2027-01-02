@@ -110,7 +110,7 @@ def extract_still_cluster(
     """A few frames around the mark; skip tiny transitions; stay out of recap/preview."""
     from ripknife.identity import first_solid_jpeg
 
-    recap, preview = 90, 90
+    recap = 90
     frames = []
     for d in deltas:
         off = max(recap, center_sec + d)
