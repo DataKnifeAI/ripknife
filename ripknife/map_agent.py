@@ -132,12 +132,32 @@ def append_map_log(message: str) -> None:
 
 
 def append_cuehash_log(message: str) -> None:
-    """Cuehash lookup/light-map lines (also mirrored on map.log)."""
+    """Cuehash lookup/light-map: cuehash.log, map.log, and pipeline.log."""
     line = _utc_log_line(message)
     append_map_log(message)
     CUEHASH_LOG.parent.mkdir(parents=True, exist_ok=True)
     with CUEHASH_LOG.open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
+    try:
+        from ripknife.logging_setup import PROCESS_INSERT, log_progress, log_stage
+
+        if message.startswith("CUEHASH sample title="):
+            log_progress(
+                "CUEHASH",
+                0,
+                0,
+                process=PROCESS_INSERT,
+                detail=message.removeprefix("CUEHASH ").strip(),
+            )
+            return
+        stage = "CUEHASH"
+        if message.startswith("CUEHASH_MAP"):
+            stage = "CUEHASH_MAP"
+        elif message.startswith("CUEHASH_MISS"):
+            stage = "CUEHASH_MISS"
+        log_stage(stage, process=PROCESS_INSERT, detail=message)
+    except (OSError, RuntimeError, ImportError, TypeError, ValueError):
+        return
 
 
 def agent_output_log_path(disc_id: str) -> Path:
