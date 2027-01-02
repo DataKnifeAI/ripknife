@@ -166,7 +166,7 @@ def test_empty_first_copy_does_not_keep(
     )
     ok = confirm_still_or_quarantine(final, "Olivia", show, season=2, episode=17)
     assert ok is False
-    assert final.is_file()
+    assert not final.exists()
 
 
 def test_pre_rip_disc_still_does_not_block() -> None:

@@ -413,23 +413,24 @@ def confirm_still_or_quarantine(
     if first_copy:
         if any(jpeg for jpeg in checks):
             return True
+        hashed = "unknown"
         logger.warning("still leftover %s (%s) identity=empty-first-copy", final.name, label)
-        return False
-    library_jpeg = None
-    if lib is not None and lib.resolve() != final.resolve():
-        library_jpeg = ffmpeg_ops.extract_still_cluster(lib)
-    hashed = "unknown"
-    for jpeg in checks:
-        hashed = decide_identity(
-            jpeg,
-            expected_md5=expected_still_md5,
-            library_jpeg=library_jpeg,
-        )
-        if hashed == "keep":
-            return True
-        if hashed == "discard":
-            break
-    logger.warning("still leftover %s (%s) identity=%s", final.name, label, hashed)
+    else:
+        library_jpeg = None
+        if lib is not None and lib.resolve() != final.resolve():
+            library_jpeg = ffmpeg_ops.extract_still_cluster(lib)
+        hashed = "unknown"
+        for jpeg in checks:
+            hashed = decide_identity(
+                jpeg,
+                expected_md5=expected_still_md5,
+                library_jpeg=library_jpeg,
+            )
+            if hashed == "keep":
+                return True
+            if hashed == "discard":
+                break
+        logger.warning("still leftover %s (%s) identity=%s", final.name, label, hashed)
     if disc_id is not None and makemkv_title is not None:
         from ripknife.map_agent import record_still_reject
 
@@ -1091,15 +1092,6 @@ def rip_tv_disc(
                         continue
                 tried = set(reserved)
                 tried.update(still_rejected_titles(manifest.meta.id))
-                from ripknife.identity import library_episode_path
-
-                ep_n = None
-                try:
-                    ep_n = int(ep)
-                except (TypeError, ValueError):
-                    ep_n = None
-                if library_episode_path(nas_share, season, ep_n) is None:
-                    tried.discard(track.makemkv_title)
                 titles = dict(scan_result.titles) if scan_result is not None else {}
                 if idx in tried:
                     nxt = next_same_duration_title(titles, idx, tried)
