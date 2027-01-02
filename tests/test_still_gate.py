@@ -144,6 +144,23 @@ def test_pre_rip_disc_still_empty_keeps() -> None:
     assert confirm_disc_title_still("dev:/dev/sr0", 5, "White Tulip") is True
 
 
+def test_skip_still_when_not_copying_to_nas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = tmp_path / "Fringe"
+    season = show / "Season 2"
+    season.mkdir(parents=True)
+    final = season / "Fringe - 2x01 - A New Day.mkv"
+    final.write_bytes(b"mkv")
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.extract_still",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no still when not copying")),
+    )
+    ok = confirm_still_or_quarantine(final, "A New Day", show, copy_to_nas=False)
+    assert ok is True
+    assert final.is_file()
+
+
 def test_empty_still_leftovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

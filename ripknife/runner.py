@@ -394,14 +394,15 @@ def confirm_still_or_quarantine(
     season: int | None = None,
     episode: int | None = None,
     expected_still_md5: str | None = None,
+    copy_to_nas: bool = True,
 ) -> bool:
     """True to copy. False after a still mismatch (file moved off Season N).
 
     JPEG MD5 vs Cuehash / library remux is high confidence. No vision keep.
-    Unknown or empty still leftover for audit.
-    ``show_dir`` is manifest ``nas.share`` (``Shows/<Show>`` or ``Anime/<Show>``).
-    Quarantine is ``<show>/_rerip-still-mismatch/``.
+    Unknown or empty still leftover for audit. Skipped when not copying to NAS.
     """
+    if not copy_to_nas:
+        return True
     from ripknife.identity import decide_identity, library_episode_path
 
     checks: list[bytes] = [ffmpeg_ops.extract_still_cluster(final)]
@@ -768,6 +769,7 @@ def rip_tv_disc(
                             makemkv_title=track.makemkv_title,
                             season=track_season(manifest, track),
                             episode=out_cfg.episode,
+                            copy_to_nas=manifest.post.copy_to_nas,
                         ):
                             continue
                         dur = ffmpeg_ops.probe_duration(final)
@@ -1009,6 +1011,7 @@ def rip_tv_disc(
                         makemkv_title=track.makemkv_title,
                         season=track_season(manifest, track),
                         episode=track.episode,
+                        copy_to_nas=manifest.post.copy_to_nas,
                     )
                     clear_rip_progress()
                     if kept:
@@ -1122,6 +1125,7 @@ def rip_tv_disc(
                         extra_offsets=(420,) if idx != track.makemkv_title else (),
                         season=season,
                         episode=ep,
+                        copy_to_nas=manifest.post.copy_to_nas,
                     ):
                         stats.episodes_written.append(f"{season}x{ep}")
                         logger.info("  %ss -> %s", dur, final.name)
