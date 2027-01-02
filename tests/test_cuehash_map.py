@@ -167,7 +167,7 @@ def test_prefers_english_5ch_twin_over_stereo() -> None:
         },
     ]
     assignments = [
-        {"title_id": 0, "season": 2, "episode": 13, "name": "What Lies Below"},
+        {"title_id": 0, "season": 2, "episode": 13, "name": "stereo cut"},
         {"title_id": 1, "season": 2, "episode": 13, "name": "What Lies Below"},
     ]
     payload = tv_payload_from_assignments(
@@ -182,8 +182,38 @@ def test_prefers_english_5ch_twin_over_stereo() -> None:
     tracks = payload["tracks"]
     assert [t["makemkv_title"] for t in tracks] == [1]
     assert tracks[0]["episode"] == "13"
+    assert tracks[0]["title"] == "What Lies Below"
     skips = {s["makemkv_title"]: s["reason"] for s in payload["skips"]}
     assert skips[0].startswith("weaker mix")
+
+
+def test_does_not_downgrade_to_stereo_twin() -> None:
+    titles = [
+        {
+            "index": 0,
+            "duration_sec": 2646,
+            "audio": [{"language": "eng", "channels": 6}],
+        },
+        {
+            "index": 1,
+            "duration_sec": 2646,
+            "audio": [{"language": "eng", "channels": 2}],
+        },
+    ]
+    payload = tv_payload_from_assignments(
+        disc_id="d3",
+        disc_name="Fringe Season 2 Disc 3",
+        show="Fringe",
+        season=2,
+        nas_share="/nas/Fringe",
+        titles=titles,
+        assignments=[
+            {"title_id": 0, "season": 2, "episode": 13, "name": "What Lies Below"},
+            {"title_id": 1, "season": 2, "episode": 13, "name": "stereo cut"},
+        ],
+    )
+    assert [t["makemkv_title"] for t in payload["tracks"]] == [0]
+    assert payload["tracks"][0]["title"] == "What Lies Below"
 
 
 def test_twin_upgrade_does_not_cross_season() -> None:

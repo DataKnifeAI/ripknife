@@ -34,9 +34,7 @@ def eng_channels(row: dict[str, Any]) -> int:
         if not isinstance(audio, dict):
             continue
         lang = str(audio.get("language") or "").lower()
-        if lang.startswith("por"):
-            continue
-        if lang and not lang.startswith("eng"):
+        if not lang.startswith("eng"):
             continue
         try:
             best = max(best, int(audio.get("channels") or 0))
@@ -219,6 +217,11 @@ def tv_payload_from_assignments(
                                 }
                             )
                         existing["makemkv_title"] = idx
+                        new_title = real_episode_title(
+                            hit.get("name"), names.get(ep), existing.get("title")
+                        )
+                        if new_title:
+                            existing["title"] = new_title
                         continue
                 skips.append(
                     {"makemkv_title": idx, "reason": f"twin of episode {ep:02d}"}
