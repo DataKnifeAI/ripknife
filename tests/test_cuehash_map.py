@@ -151,6 +151,41 @@ def test_one_unmatched_hour_fills_one_missing_episode() -> None:
     assert by_slot[2]["title"] == "Olivia. In the Lab. With the Revolver."
 
 
+def test_prefers_english_5ch_twin_over_stereo() -> None:
+    titles = [
+        {
+            "index": 0,
+            "source_file": "a.mpls",
+            "duration_sec": 2646,
+            "audio": [{"language": "eng", "channels": 2}],
+        },
+        {
+            "index": 1,
+            "source_file": "b.mpls",
+            "duration_sec": 2646,
+            "audio": [{"language": "eng", "channels": 6}],
+        },
+    ]
+    assignments = [
+        {"title_id": 0, "season": 2, "episode": 13, "name": "What Lies Below"},
+        {"title_id": 1, "season": 2, "episode": 13, "name": "What Lies Below"},
+    ]
+    payload = tv_payload_from_assignments(
+        disc_id="d3",
+        disc_name="Fringe Season 2 Disc 3",
+        show="Fringe",
+        season=2,
+        nas_share="/nas/Fringe",
+        titles=titles,
+        assignments=assignments,
+    )
+    tracks = payload["tracks"]
+    assert [t["makemkv_title"] for t in tracks] == [1]
+    assert tracks[0]["episode"] == "13"
+    skips = {s["makemkv_title"]: s["reason"] for s in payload["skips"]}
+    assert skips[0].startswith("weaker mix")
+
+
 def test_one_unmatched_hour_skips_without_real_title() -> None:
     from ripknife.cuehash_map import tv_payload_from_assignments
 

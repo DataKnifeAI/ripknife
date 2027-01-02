@@ -27,6 +27,22 @@ def real_episode_title(*candidates: str | None) -> str | None:
     return None
 
 
+def eng_channels(row: dict[str, Any]) -> int:
+    """Best English channel count on a MakeMKV title (0 if none)."""
+    best = 0
+    for audio in row.get("audio") or []:
+        if not isinstance(audio, dict):
+            continue
+        lang = str(audio.get("language") or "").lower()
+        if lang.startswith("por") or (lang and not lang.startswith("eng")):
+            continue
+        try:
+            best = max(best, int(audio.get("channels") or 0))
+        except (TypeError, ValueError):
+            continue
+    return best
+
+
 def parse_episode_filename(name: str) -> dict[str, Any] | None:
     stem = Path(name).stem
     match = _EPISODE_RE.search(stem)
@@ -167,6 +183,12 @@ def tv_payload_from_assignments(
     slot = 1
     season_n = int(season)
     names = episode_names or {}
+    by_scan = {}
+    for row in titles:
+        try:
+            by_scan[int(row["index"])] = row
+        except (KeyError, TypeError, ValueError):
+            continue
     for row in titles:
         try:
             idx = int(row["index"])
@@ -178,6 +200,21 @@ def tv_payload_from_assignments(
             ep = int(hit["episode"])
             key = (int(hit.get("season") or season_n), ep)
             if key in seen_ep:
+                existing = next(
+                    (t for t in tracks if t.get("episode") == f"{ep:02d}"),
+                    None,
+                )
+                if existing is not None:
+                    old_row = by_scan.get(int(existing["makemkv_title"]), {})
+                    if eng_channels(row) > eng_channels(old_row):
+                        skips.append(
+                            {
+                                "makemkv_title": int(existing["makemkv_title"]),
+                                "reason": f"weaker mix of episode {ep:02d}",
+                            }
+                        )
+                        existing["makemkv_title"] = idx
+                        continue
                 skips.append(
                     {"makemkv_title": idx, "reason": f"twin of episode {ep:02d}"}
                 )
