@@ -8,6 +8,9 @@ import pytest
 
 from ripknife.runner import confirm_still_or_quarantine
 
+SOLID = b"\xff\xd8" + b"J" * 20_000
+SOLID_B = b"\xff\xd8" + b"K" * 20_000
+
 
 def test_mismatch_quarantines_and_skips_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -18,7 +21,7 @@ def test_mismatch_quarantines_and_skips_copy(
     season.mkdir(parents=True)
     final = season / "Fringe - 2x19 - The Man from the Other Side.mkv"
     final.write_bytes(b"mkv")
-    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", lambda _p: b"\xff\xd8\xff\xd9")
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: SOLID)
     monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "discard")
     monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
     ok = confirm_still_or_quarantine(
@@ -47,7 +50,7 @@ def test_mismatch_keeps_prior_title_file(
     final = season / "Fringe - 2x10 - Grey Matters.mkv"
     final.write_bytes(b"new")
     monkeypatch.setattr(
-        "ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: b"\xff\xd8\xff\xd9"
+        "ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: SOLID
     )
     monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "discard")
     monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
@@ -73,14 +76,14 @@ def test_second_still_discards_recover_candidate(
         return "keep" if calls["n"] == 1 else "discard"
 
     monkeypatch.setattr(
-        "ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: b"\xff\xd8\xff\xd9"
+        "ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: SOLID
     )
     monkeypatch.setattr("ripknife.llm.verify_episode_still", verify)
     monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
-    from ripknife.runner import confirm_still_or_quarantine
+    from ripknife.runner import confirm_still_or_quarantine as confirm
 
     assert (
-        confirm_still_or_quarantine(
+        confirm(
             final, "Grey Matters", show, extra_offsets=(90,)
         )
         is False
@@ -119,7 +122,7 @@ def test_keep_leaves_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     season.mkdir(parents=True)
     final = season / "Fringe - 1x01 - Pilot.mkv"
     final.write_bytes(b"mkv")
-    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", lambda _p: b"\xff\xd8\xff\xd9")
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: SOLID)
     monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "keep")
     ok = confirm_still_or_quarantine(final, "Pilot", show)
     assert ok is True
@@ -133,7 +136,7 @@ def test_pre_rip_disc_still_discard_skips(
 
     monkeypatch.setattr(
         "ripknife.ffmpeg_ops.extract_disc_still",
-        lambda *_a, **_k: b"\xff\xd8\xff\xd9",
+        lambda *_a, **_k: SOLID,
     )
     monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "discard")
     monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
@@ -166,8 +169,8 @@ def test_library_hash_match_skips_llm(tmp_path: Path, monkeypatch: pytest.Monkey
     final = staging / "Fringe - 2x07 - Of Human Action.mkv"
     final.write_bytes(b"new")
 
-    def still(path: Path, **_k: object) -> bytes:
-        return b"\xff\xd8same"
+    def still(_path: Path, **_k: object) -> bytes:
+        return SOLID
 
     monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", still)
     monkeypatch.setattr(
@@ -195,7 +198,7 @@ def test_library_hash_mismatch_uses_llm(
     final.write_bytes(b"new")
 
     def still(path: Path, **_k: object) -> bytes:
-        return b"\xff\xd8lib" if path == library else b"\xff\xd8new"
+        return SOLID if path == library else SOLID_B
 
     monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", still)
     monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "keep")

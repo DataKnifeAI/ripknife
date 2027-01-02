@@ -403,13 +403,13 @@ def confirm_still_or_quarantine(
     """
     from ripknife.identity import decide_identity, library_episode_path
 
-    checks: list[bytes] = [ffmpeg_ops.extract_still(final)]
+    checks: list[bytes] = [ffmpeg_ops.extract_still_cluster(final)]
     for offset in extra_offsets:
-        checks.append(ffmpeg_ops.extract_still(final, offset_sec=offset))
+        checks.append(ffmpeg_ops.extract_still_cluster(final, center_sec=offset))
     library_jpeg = None
     lib = library_episode_path(show_dir, season, episode)
     if lib is not None and lib.resolve() != final.resolve():
-        library_jpeg = ffmpeg_ops.extract_still(lib)
+        library_jpeg = ffmpeg_ops.extract_still_cluster(lib)
     hashed = decide_identity(
         checks[0] if checks else b"",
         expected_md5=expected_still_md5,

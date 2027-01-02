@@ -11,8 +11,20 @@ import re
 from pathlib import Path
 
 
+MIN_JPEG_BYTES = 20_000
+CLUSTER_DELTAS = (-8, 0, 8)
+
+
 def still_md5(jpeg: bytes) -> str:
     return hashlib.md5(jpeg).hexdigest()
+
+
+def first_solid_jpeg(jpegs: list[bytes]) -> bytes:
+    """Skip fades/black (tiny JPEGs). First frame at/over MIN_JPEG_BYTES."""
+    for jpeg in jpegs:
+        if len(jpeg) >= MIN_JPEG_BYTES:
+            return jpeg
+    return b""
 
 
 def decide_identity(

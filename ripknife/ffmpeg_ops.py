@@ -101,6 +101,19 @@ def extract_still(path: Path, *, offset_sec: int = STILL_OFFSET_SEC) -> bytes:
     return bytes(proc.stdout)
 
 
+def extract_still_cluster(
+    path: Path,
+    *,
+    center_sec: int = STILL_OFFSET_SEC,
+    deltas: tuple[int, ...] = (-8, 0, 8),
+) -> bytes:
+    """A few frames around the mark; skip tiny transition JPEGs."""
+    from ripknife.identity import first_solid_jpeg
+
+    frames = [extract_still(path, offset_sec=max(0, center_sec + d)) for d in deltas]
+    return first_solid_jpeg(frames)
+
+
 def extract_disc_still(
     device: str,
     title_index: int,
