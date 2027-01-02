@@ -27,7 +27,23 @@ Repo: [DataKnifeAI/cuehash](https://github.com/DataKnifeAI/cuehash). Clone it (o
 curl -fsSL https://raw.githubusercontent.com/DataKnifeAI/ripknife/main/scripts/install.sh | sh
 ```
 
-Installs to `~/.local/share/ripknife` and starts the watchers. Point it at your library folders. An OpenRouter key is optional (Cuehash vision hints only). MakeMKV must be on `PATH` or `~/.local/bin`.
+Installs to `~/.local/share/ripknife` and starts the watchers. Point it at your library folders.
+
+## Requirements
+
+The installer is only Ripknife. The pipeline also needs:
+
+| | Why |
+|---|---|
+| **MakeMKV** (`makemkvcon` on `PATH` or `~/.local/bin`) | Decode, rip, mux |
+| **ffmpeg** / **ffprobe** | Stills, duration, verify, splits |
+| **mkvpropedit** (MKVToolNix) | Episode title in the remux so Plex matches |
+| **[Cuehash](https://github.com/DataKnifeAI/cuehash)** checkout | Maps (`RIPKNIFE_DISC_DB` or sibling `cuehash/`) |
+| Optical drive | Tray disc |
+| UDF mount (`BDMV/STREAM`) | ContentHash (lookup without a remux) |
+| Python 3.10+ | Ripknife |
+
+Optional: OpenRouter key for Cuehash vision **hints** only. `yt-dlp` for the YouTube path. `ddrescue` for damaged-disc recovery.
 
 ## Developer
 
