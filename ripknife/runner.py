@@ -398,7 +398,7 @@ def confirm_still_or_quarantine(
     """True to copy. False after a still mismatch (file moved off Season N).
 
     JPEG MD5 vs Cuehash / library remux is high confidence. No vision keep.
-    Unknown leftover for audit. Empty still does not stall.
+    Unknown or empty still leftover for audit.
     ``show_dir`` is manifest ``nas.share`` (``Shows/<Show>`` or ``Anime/<Show>``).
     Quarantine is ``<show>/_rerip-still-mismatch/``.
     """
@@ -411,16 +411,15 @@ def confirm_still_or_quarantine(
     lib = library_episode_path(show_dir, season, episode)
     if lib is not None and lib.resolve() != final.resolve():
         library_jpeg = ffmpeg_ops.extract_still_cluster(lib)
-    hashed = decide_identity(
-        checks[0] if checks else b"",
-        expected_md5=expected_still_md5,
-        library_jpeg=library_jpeg,
-    )
-    if hashed == "keep":
-        return True
-    jpeg0 = checks[0] if checks else b""
-    if not jpeg0:
-        return True
+    hashed = "unknown"
+    for jpeg in checks:
+        hashed = decide_identity(
+            jpeg,
+            expected_md5=expected_still_md5,
+            library_jpeg=library_jpeg,
+        )
+        if hashed == "keep":
+            return True
     logger.warning("still leftover %s (%s) identity=%s", final.name, label, hashed)
     if disc_id is not None and makemkv_title is not None:
         from ripknife.map_agent import record_still_reject

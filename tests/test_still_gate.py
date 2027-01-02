@@ -144,6 +144,21 @@ def test_pre_rip_disc_still_empty_keeps() -> None:
     assert confirm_disc_title_still("dev:/dev/sr0", 5, "White Tulip") is True
 
 
+def test_empty_still_leftovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = tmp_path / "Fringe"
+    season = show / "Season 2"
+    season.mkdir(parents=True)
+    final = season / "Fringe - 2x09 - Snakehead.mkv"
+    final.write_bytes(b"mkv")
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", lambda *_a, **_k: b"")
+    monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
+    ok = confirm_still_or_quarantine(final, "Snakehead", show)
+    assert ok is False
+    assert not final.exists()
+
+
 def test_unknown_leftovers_without_llm(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
