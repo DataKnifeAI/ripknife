@@ -405,12 +405,16 @@ def confirm_still_or_quarantine(
         return True
     from ripknife.identity import decide_identity, library_episode_path
 
+    lib = library_episode_path(show_dir, season, episode)
+    first_copy = season is not None and episode is not None and lib is None
     checks: list[bytes] = [ffmpeg_ops.extract_still_cluster(final)]
     for offset in extra_offsets:
         checks.append(ffmpeg_ops.extract_still_cluster(final, center_sec=offset))
-    lib = library_episode_path(show_dir, season, episode)
-    if season is not None and episode is not None and lib is None:
-        return True
+    if first_copy:
+        if any(jpeg for jpeg in checks):
+            return True
+        logger.warning("still leftover %s (%s) identity=empty-first-copy", final.name, label)
+        return False
     library_jpeg = None
     if lib is not None and lib.resolve() != final.resolve():
         library_jpeg = ffmpeg_ops.extract_still_cluster(lib)
@@ -1080,14 +1084,22 @@ def rip_tv_disc(
                     for other in manifest.tracks
                     if other.makemkv_title != track.makemkv_title
                 }
-                reserved.update(
-                    int(s.makemkv_title)
-                    for s in getattr(manifest, "skips", None) or []
-                    if getattr(s, "makemkv_title", None) is not None
-                )
+                for skip in getattr(manifest, "skips", None) or []:
+                    try:
+                        reserved.add(int(skip.makemkv_title))
+                    except (TypeError, ValueError, AttributeError):
+                        continue
                 tried = set(reserved)
                 tried.update(still_rejected_titles(manifest.meta.id))
-                tried.discard(track.makemkv_title)
+                from ripknife.identity import library_episode_path
+
+                ep_n = None
+                try:
+                    ep_n = int(ep)
+                except (TypeError, ValueError):
+                    ep_n = None
+                if library_episode_path(nas_share, season, ep_n) is None:
+                    tried.discard(track.makemkv_title)
                 titles = dict(scan_result.titles) if scan_result is not None else {}
                 if idx in tried:
                     nxt = next_same_duration_title(titles, idx, tried)
