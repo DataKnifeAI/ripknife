@@ -1,0 +1,100 @@
+"""TheDiscDB lookup, local index, and contribute export."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ripknife.discdb import (
+    CONTRIBUTE_URL,
+    content_hash_from_sizes,
+    join_titles,
+    mpls_order_assignments,
+    parse_episode,
+    write_contribute_bundle,
+)
+
+
+def test_content_hash_from_sorted_sizes() -> None:
+    import hashlib
+    import struct
+
+    sizes = [100, 20]
+    names = ["b.m2ts", "a.m2ts"]
+    # hash is sorted by filename: a then b
+    expected = hashlib.md5()
+    expected.update(struct.pack("<q", 20))
+    expected.update(struct.pack("<q", 100))
+    got = content_hash_from_sizes(list(zip(names, sizes, strict=True)))
+    assert got == expected.hexdigest().upper()
+
+
+def test_join_titles_matches_source_file() -> None:
+    ours = [
+        {"index": 0, "source_file": "00071.mpls", "duration_sec": 2637},
+        {"index": 4, "source_file": "00074.mpls", "duration_sec": 2638},
+    ]
+    their = {
+        "titles": [
+            {
+                "sourceFile": "00071.mpls",
+                "segmentMap": "1",
+                "duration": "0:43:57",
+                "item": {"title": "Of Human Action", "season": 2, "episode": 7},
+            },
+            {
+                "sourceFile": "00074.mpls",
+                "segmentMap": "4",
+                "duration": "0:43:58",
+                "item": {"title": "Grey Matters", "season": 2, "episode": 10},
+            },
+        ]
+    }
+    rows = join_titles(ours, their)
+    by_idx = {r["title_id"]: r for r in rows}
+    assert by_idx[0]["episode"] == 7
+    assert by_idx[4]["episode"] == 10
+    assert by_idx[4]["name"] == "Grey Matters"
+
+
+def test_mpls_order_assigns_first_episode_on_disc() -> None:
+    titles = [
+        {"index": 0, "source_file": "00071.mpls", "duration_sec": 2637},
+        {"index": 3, "source_file": "00072.mpls", "duration_sec": 2637},
+        {"index": 4, "source_file": "00074.mpls", "duration_sec": 2638},
+        {"index": 5, "source_file": "00055.mpls", "duration_sec": 340},
+    ]
+    rows = mpls_order_assignments(titles, start_episode=7)
+    by_idx = {r["title_id"]: r["episode"] for r in rows}
+    assert by_idx == {0: 7, 3: 8, 4: 9}
+    assert 5 not in by_idx
+
+
+def test_parse_episode_rejects_play_all_range() -> None:
+    assert parse_episode("12") == (12, 12)
+    assert parse_episode("12-13") == (12, 13)
+    assert parse_episode("1-23") == (None, None)
+
+
+def test_write_contribute_bundle(tmp_path: Path) -> None:
+    path = write_contribute_bundle(
+        tmp_path,
+        disc_id="fringe-season-2-disc-2",
+        content_hash="ABC",
+        titles=[{"index": 4, "source_file": "00074.mpls", "episode": 10}],
+    )
+    assert path.is_file()
+    text = path.read_text(encoding="utf-8")
+    assert "00074.mpls" in text
+    assert CONTRIBUTE_URL.startswith("https://thediscdb.com")
+
+
+def test_query_api_returns_none_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ripknife import discdb
+
+    def boom(*_a, **_k):
+        raise TimeoutError("offline")
+
+    monkeypatch.setattr(discdb.urllib.request, "urlopen", boom)
+    assert discdb.query_api("DEADBEEF") is None

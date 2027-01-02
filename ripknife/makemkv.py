@@ -62,6 +62,10 @@ def _set_title_duration(info: TitleInfo, value: str) -> None:
     info.duration_sec = duration_to_seconds(value)
 
 
+def _set_title_source(info: TitleInfo, value: str) -> None:
+    info.source_file = value
+
+
 def _set_title_size(info: TitleInfo, value: str) -> None:
     info.size_bytes = int(value)
 
@@ -70,6 +74,7 @@ _TINFO_FIELD_HANDLERS: dict[int, Callable[[TitleInfo, str], None]] = {
     2: _set_title_name,
     9: _set_title_duration,
     11: _set_title_size,
+    16: _set_title_source,
 }
 
 
@@ -89,6 +94,7 @@ class TitleInfo:
     duration_sec: int = 0
     size_bytes: int = 0
     name: str = ""
+    source_file: str = ""
     audio: list[AudioInfo] = field(default_factory=list)
 
 
@@ -840,6 +846,7 @@ def scan_to_json(scan: ScanResult) -> dict:
                 "duration": t.duration,
                 "duration_sec": t.duration_sec,
                 "size_bytes": t.size_bytes,
+                **({"source_file": t.source_file} if t.source_file else {}),
                 **(
                     {
                         "audio": [
