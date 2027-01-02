@@ -122,7 +122,7 @@ def extract_disc_still(
         str(MAKEMKV_BIN),
         "mkv",
         "-r",
-        "--minlength=0",
+        "--minlength=300",
         device,
         str(title_index),
         str(staging),

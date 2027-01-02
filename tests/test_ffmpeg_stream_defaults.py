@@ -246,6 +246,34 @@ def test_extract_disc_still_samples_partial_mkv(
     assert offsets[:1] == [90]
 
 
+def test_extract_disc_still_matches_rip_minlength(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife.ffmpeg_ops import extract_disc_still
+
+    cmds: list[list[str]] = []
+
+    class Proc:
+        def poll(self) -> int | None:
+            return 0
+
+        def terminate(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def kill(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.subprocess.Popen",
+        lambda cmd, **_k: cmds.append(list(cmd)) or Proc(),
+    )
+    extract_disc_still("dev:/dev/sr0", 0, staging=tmp_path / "s", wait_sec=0.1)
+    assert "--minlength=300" in cmds[0]
+
+
 def test_extract_disc_still_does_not_keep_15s_until_wait_ends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
