@@ -9,6 +9,7 @@ keeps the repo ``logs/`` default. Rotation is by line count (``MAX_LOG_LINES`` /
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import time
 import traceback
@@ -21,6 +22,7 @@ DEBUG_LOG = LOG_ROOT / "debug.log"
 SCAN_LOG = LOG_ROOT / "scan.log"
 ERROR_LOG = LOG_ROOT / "error.log"
 PIPELINE_LOG = LOG_ROOT / "pipeline.log"
+OPERATOR_PIPELINE = Path("/var/log/ripknife/pipeline.log")
 
 MAX_LOG_LINES = 50_000
 BACKUP_COUNT = 2
@@ -258,6 +260,32 @@ def log_exception(exc: BaseException, *, user_message: str | None = None) -> Non
     debug.error("%s", tb)
 
 
+def _operator_pipeline_path() -> Path:
+    override = os.environ.get("RIPKNIFE_OPERATOR_PIPELINE")
+    if override:
+        return Path(override)
+    return OPERATOR_PIPELINE
+
+
+def _mirror_operator_pipeline(msg: str) -> None:
+    """CLI map_agent uses $ROOT/logs; systemd tails /var/log/ripknife/pipeline.log."""
+    if os.environ.get("PYTEST_CURRENT_TEST") and "RIPKNIFE_OPERATOR_PIPELINE" not in os.environ:
+        return
+    dest = _operator_pipeline_path()
+    try:
+        if dest.resolve() == PIPELINE_LOG.resolve():
+            return
+    except OSError:
+        pass
+    if not dest.parent.is_dir():
+        return
+    try:
+        with dest.open("a", encoding="utf-8") as fh:
+            fh.write(msg + "\n")
+    except OSError:
+        return
+
+
 def setup_pipeline_logger() -> logging.Logger:
     """Configure append-mode pipeline.log for high-level stage progress."""
     logger = logging.getLogger(_PIPELINE_LOGGER_NAME)
@@ -365,6 +393,7 @@ def log_stage(
         prefix = f"=== STAGE {stage}"
     msg = f"{prefix} — {detail} ==={elapsed}" if detail else f"{prefix} ==={elapsed}"
     logging.getLogger(_PIPELINE_LOGGER_NAME).info("%s", msg)
+    _mirror_operator_pipeline(msg)
     # Mirror highlights into rip.log when a rip session is active
     rip = logging.getLogger(_LOGGER_NAME)
     if rip.handlers:
@@ -474,6 +503,7 @@ def log_progress(
         pct_s = f" ({int(100 * current / total)}%)" if include_percent else ""
         msg = f"  progress {tag}{stage} {current}/{total}{pct_s}{suffix}"
     logging.getLogger(_PIPELINE_LOGGER_NAME).info("%s", msg)
+    _mirror_operator_pipeline(msg)
     rip = logging.getLogger(_LOGGER_NAME)
     if rip.handlers:
         rip.info("%s", msg)
