@@ -27,6 +27,22 @@ def real_episode_title(*candidates: str | None) -> str | None:
     return None
 
 
+def eng_channels(row: dict[str, Any]) -> int:
+    """Best English channel count on a MakeMKV title (0 if none)."""
+    best = 0
+    for audio in row.get("audio") or []:
+        if not isinstance(audio, dict):
+            continue
+        lang = str(audio.get("language") or "").lower()
+        if not lang.startswith("eng"):
+            continue
+        try:
+            best = max(best, int(audio.get("channels") or 0))
+        except (TypeError, ValueError):
+            continue
+    return best
+
+
 def parse_episode_filename(name: str) -> dict[str, Any] | None:
     stem = Path(name).stem
     match = _EPISODE_RE.search(stem)
@@ -167,6 +183,13 @@ def tv_payload_from_assignments(
     slot = 1
     season_n = int(season)
     names = episode_names or {}
+    track_by_ep: dict[tuple[int, int], dict[str, Any]] = {}
+    by_scan = {}
+    for row in titles:
+        try:
+            by_scan[int(row["index"])] = row
+        except (KeyError, TypeError, ValueError):
+            continue
     for row in titles:
         try:
             idx = int(row["index"])
@@ -178,6 +201,28 @@ def tv_payload_from_assignments(
             ep = int(hit["episode"])
             key = (int(hit.get("season") or season_n), ep)
             if key in seen_ep:
+                existing = track_by_ep.get(key)
+                if existing is not None:
+                    try:
+                        old_idx = int(existing["makemkv_title"])
+                    except (KeyError, TypeError, ValueError):
+                        old_idx = -1
+                    old_row = by_scan.get(old_idx, {})
+                    if eng_channels(row) > eng_channels(old_row):
+                        if old_idx >= 0:
+                            skips.append(
+                                {
+                                    "makemkv_title": old_idx,
+                                    "reason": f"weaker mix of episode {ep:02d}",
+                                }
+                            )
+                        existing["makemkv_title"] = idx
+                        new_title = real_episode_title(
+                            hit.get("name"), names.get(ep), existing.get("title")
+                        )
+                        if new_title:
+                            existing["title"] = new_title
+                        continue
                 skips.append(
                     {"makemkv_title": idx, "reason": f"twin of episode {ep:02d}"}
                 )
@@ -189,14 +234,14 @@ def tv_payload_from_assignments(
                 )
                 continue
             seen_ep.add(key)
-            tracks.append(
-                {
-                    "slot": slot,
-                    "makemkv_title": idx,
-                    "episode": f"{ep:02d}",
-                    "title": title,
-                }
-            )
+            track = {
+                "slot": slot,
+                "makemkv_title": idx,
+                "episode": f"{ep:02d}",
+                "title": title,
+            }
+            tracks.append(track)
+            track_by_ep[key] = track
             slot += 1
             continue
         if dur >= HOUR_MIN_SEC:
