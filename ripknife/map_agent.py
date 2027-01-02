@@ -125,6 +125,22 @@ def _utc_log_line(message: str) -> str:
     return f"{ts} {message}"
 
 
+def cuehash_sample_line(
+    idx: int,
+    status: str,
+    *,
+    current: int,
+    total: int,
+    elapsed_sec: float | None = None,
+) -> str:
+    extra = ""
+    if elapsed_sec is not None and status != "mux":
+        from ripknife.logging_setup import _format_elapsed
+
+        extra = f" [+{_format_elapsed(elapsed_sec)}]"
+    return f"CUEHASH sample {current}/{total} title={idx} {status}{extra}"
+
+
 def append_map_log(message: str) -> None:
     MAP_LOG.parent.mkdir(parents=True, exist_ok=True)
     with MAP_LOG.open("a", encoding="utf-8") as handle:
@@ -141,13 +157,25 @@ def append_cuehash_log(message: str) -> None:
     try:
         from ripknife.logging_setup import PROCESS_INSERT, log_progress, log_stage
 
-        if message.startswith("CUEHASH sample title="):
+        if message.startswith("CUEHASH sample "):
+            rest = message.removeprefix("CUEHASH sample ").strip()
+            parts = rest.split(" ", 1)
+            frac = parts[0] if parts else ""
+            detail = parts[1] if len(parts) > 1 else rest
+            current, total = 0, 0
+            if "/" in frac:
+                a, b = frac.split("/", 1)
+                try:
+                    current, total = int(a), int(b)
+                except ValueError:
+                    current, total = 0, 0
+                    detail = rest
             log_progress(
                 "CUEHASH",
-                0,
-                0,
+                current,
+                total,
                 process=PROCESS_INSERT,
-                detail=message.removeprefix("CUEHASH ").strip(),
+                detail=detail,
             )
             return
         stage = "CUEHASH"
@@ -1467,15 +1495,42 @@ def run_map_agent(
         assigns = discdb.join_titles(titles, local) if local else []
         if local is None or not assigns:
             still_dir = scan_json.parent / f"{scan_json.stem}.stills"
-            append_cuehash_log(f"CUEHASH light-map sampling hours → {still_dir}")
+            hour_idxs: list[int] = []
+            for row in titles:
+                try:
+                    idx = int(row["index"])
+                    dur = int(row.get("duration_sec") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if dur >= 20 * 60:
+                    hour_idxs.append(idx)
+            append_cuehash_log(
+                f"CUEHASH light-map {len(hour_idxs)} hour titles (~7 min each) → {still_dir}"
+            )
+            slot = {idx: n for n, idx in enumerate(hour_idxs, start=1)}
+            total = len(hour_idxs)
+            t_mux = {"t": 0.0}
+
+            def _on_title(idx: int, status: str) -> None:
+                n = slot.get(int(idx), 0)
+                elapsed = None
+                if status == "mux":
+                    t_mux["t"] = time.monotonic()
+                elif t_mux["t"]:
+                    elapsed = time.monotonic() - t_mux["t"]
+                    t_mux["t"] = 0.0
+                append_cuehash_log(
+                    cuehash_sample_line(
+                        int(idx), status, current=n, total=total, elapsed_sec=elapsed
+                    )
+                )
+
             try:
                 written = write_hour_stills(
                     device or "dev:/dev/sr0",
                     titles,
                     still_dir,
-                    on_title=lambda idx, status: append_cuehash_log(
-                        f"CUEHASH sample title={idx} {status}"
-                    ),
+                    on_title=_on_title,
                 )
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                 append_cuehash_log(f"CUEHASH sample failed: {exc}")
