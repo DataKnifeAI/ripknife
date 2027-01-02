@@ -27,6 +27,7 @@ from ripknife.logging_setup import (
     RIP_STEP_VALIDATE,
     RIP_STEP_VERIFY,
     RIP_STEPS,
+    log_eject_stage,
     log_progress,
     log_stage,
     process_elapsed,
@@ -958,6 +959,20 @@ def step_verify_titles(
     return StepResult(name="title_verify", ok=True, message=f"{track_count} tracks")
 
 
+def _eject_if_requested(manifest: TvDiscManifest | MovieManifest) -> None:
+    """Eject after a finished rip or a light-map already_ripped."""
+    from ripknife.nas import eject_disc
+    from ripknife.paths import disc_dev
+
+    post = getattr(manifest, "post", None)
+    device = disc_dev(manifest.meta.device)
+    if post is not None and not getattr(post, "eject", True):
+        log_eject_stage(device, skipped="post.eject: false")
+        return
+    ok = eject_disc(device)
+    log_eject_stage(device, ok=ok)
+
+
 def already_ripped(manifest: TvDiscManifest | MovieManifest) -> bool:
     if isinstance(manifest, MovieManifest):
         rules = manifest.validation
@@ -1648,6 +1663,7 @@ def process_ready_manifest(
         logger.info("Output already complete for %s", yaml_path.name)
         move_manifest_yaml(yaml_path, DONE_DIR)
         log_stage("ALREADY_RIPPED", process=PROCESS_RIP, detail=str(label))
+        _eject_if_requested(manifest)
         _post_rip_movie_stitch(manifest, logger)
         return StepResult(name="process_ready", ok=True, message="already_ripped")
 
@@ -1744,6 +1760,7 @@ def run_device_worker_once(device: str, logger: logging.Logger) -> StepResult:
         if already_ripped(manifest):
             move_manifest_yaml(claimed, DONE_DIR)
             log_stage("ALREADY_RIPPED", process=PROCESS_RIP, detail=str(label))
+            _eject_if_requested(manifest)
             result = StepResult(name="device_worker", ok=True, message="already_ripped")
             if isinstance(manifest, MovieManifest):
                 stitch_manifest = manifest

@@ -197,6 +197,17 @@ def test_already_ripped_tv_when_all_on_nas(
     assert pipeline.tv_disc_outputs_complete(manifest) is True
 
 
+def test_already_ripped_ejects_when_post_eject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ejected: list[str] = []
+    monkeypatch.setattr("ripknife.nas.eject_disc", lambda dev: ejected.append(dev) or True)
+    monkeypatch.setattr("ripknife.logging_setup.log_eject_stage", lambda *a, **k: None)
+    manifest = TvDiscManifest.model_validate(_tv_manifest_dict())
+    pipeline._eject_if_requested(manifest)
+    assert ejected == ["/dev/sr0"]
+
+
 def test_watcher_stop_on_shutdown_callback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
