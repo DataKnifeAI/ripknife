@@ -143,10 +143,34 @@ def test_one_unmatched_hour_fills_one_missing_episode() -> None:
         titles=titles,
         assignments=assignments,
         missing_episodes={17},
+        episode_names={17: "Olivia. In the Lab. With the Revolver."},
     )
-    by_slot = {t["makemkv_title"]: t["episode"] for t in payload["tracks"]}
-    assert by_slot[1] == "16"
-    assert by_slot[2] == "17"
+    by_slot = {t["makemkv_title"]: t for t in payload["tracks"]}
+    assert by_slot[1]["episode"] == "16"
+    assert by_slot[2]["episode"] == "17"
+    assert by_slot[2]["title"] == "Olivia. In the Lab. With the Revolver."
+
+
+def test_one_unmatched_hour_skips_without_real_title() -> None:
+    from ripknife.cuehash_map import tv_payload_from_assignments
+
+    payload = tv_payload_from_assignments(
+        disc_id="d3",
+        disc_name="Fringe Season 2 Disc 3",
+        show="Fringe",
+        season=2,
+        nas_share="/nas/Fringe",
+        titles=[
+            {"index": 1, "source_file": "a.mpls", "duration_sec": 2637},
+            {"index": 2, "source_file": "b.mpls", "duration_sec": 2637},
+        ],
+        assignments=[{"title_id": 1, "season": 2, "episode": 16, "name": "Peter"}],
+        missing_episodes={17},
+    )
+    eps = {t["makemkv_title"]: t["title"] for t in payload["tracks"]}
+    assert eps[1] == "Peter"
+    assert 2 not in eps
+    assert any(s.get("makemkv_title") == 2 for s in payload["skips"])
 
 
 def test_cached_library_index_skips_unchanged_files(tmp_path: Path) -> None:
