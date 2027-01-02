@@ -1436,8 +1436,18 @@ def run_map_agent(
 
     show_guess = re.sub(r"\s+season\s+\d+.*", "", label, flags=re.IGNORECASE).strip()
     show_guess = show_guess.replace("_", " ").strip() or "Unknown"
+    merged_env = llm.merge_repo_env(None if env is None else dict(env))
+    shows_root = Path(
+        str(merged_env.get("RIPKNIFE_SHOWS_NAS") or os.environ.get("RIPKNIFE_SHOWS_NAS") or "")
+        or "/mnt/tn-sas/Shows"
+    )
     try:
-        share = nas_share_for(kind="tv_disc", animated=False, show=show_guess)
+        share = nas_share_for(
+            kind="tv_disc",
+            animated=False,
+            show=show_guess,
+            shows_root=shows_root,
+        )
     except ValueError:
         share = Path("/mnt/tn-sas/Shows") / show_guess
 
