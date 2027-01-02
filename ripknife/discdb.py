@@ -272,21 +272,32 @@ SCHEMA = "bd-match/1"
 
 
 def db_dirs() -> list[Path]:
-    """RIPKNIFE_DISC_DB, then <config>/discs. Configs stay operator-local."""
+    """RIPKNIFE_DISC_DB, sibling cuehash/discs, then <config>/discs."""
     import os
 
     dirs: list[Path] = []
     raw = str(os.environ.get("RIPKNIFE_DISC_DB") or "").strip()
     if raw:
         dirs.append(Path(raw))
+    extra = str(os.environ.get("RIPKNIFE_CUEHASH") or "").strip()
+    if extra:
+        dirs.append(Path(extra) / "discs")
     try:
         from ripknife.paths import config_search_dirs
 
         for directory in config_search_dirs():
+            dirs.append(directory.parent / "cuehash" / "discs")
             dirs.append(directory / "discs")
     except (OSError, ImportError):
         pass
-    return dirs
+    seen: set[Path] = set()
+    out: list[Path] = []
+    for path in dirs:
+        if path in seen:
+            continue
+        seen.add(path)
+        out.append(path)
+    return out
 
 
 def load_record(path: Path) -> dict[str, Any]:

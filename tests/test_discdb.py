@@ -133,3 +133,13 @@ def test_local_store_roundtrip_and_lookup(tmp_path: Path) -> None:
     assert hit is not None
     assert hit["contentHash"] == "ABC123"
     assert lookup_local("nope", tmp_path) is None
+
+
+def test_db_dirs_env_and_sibling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ripknife import discdb
+
+    env_dir = tmp_path / "env-discs"
+    env_dir.mkdir()
+    monkeypatch.setenv("RIPKNIFE_DISC_DB", str(env_dir))
+    monkeypatch.delenv("RIPKNIFE_CUEHASH", raising=False)
+    assert discdb.db_dirs()[0] == env_dir
