@@ -173,6 +173,75 @@ def test_one_unmatched_hour_skips_without_real_title() -> None:
     assert any(s.get("makemkv_title") == 2 for s in payload["skips"])
 
 
+def test_empty_filename_title_does_not_block_unmatched_fill() -> None:
+    from ripknife.cuehash_map import tv_payload_from_assignments
+
+    payload = tv_payload_from_assignments(
+        disc_id="d3",
+        disc_name="Fringe Season 2 Disc 3",
+        show="Fringe",
+        season=2,
+        nas_share="/nas/Fringe",
+        titles=[
+            {"index": 1, "source_file": "a.mpls", "duration_sec": 2637},
+            {"index": 2, "source_file": "b.mpls", "duration_sec": 2637},
+        ],
+        assignments=[{"title_id": 1, "season": 2, "episode": 16, "name": ""}],
+        missing_episodes={17},
+        episode_names={17: "Olivia. In the Lab. With the Revolver."},
+    )
+    by_id = {t["makemkv_title"]: t for t in payload["tracks"]}
+    assert 1 not in by_id
+    assert by_id[2]["episode"] == "17"
+    assert by_id[2]["title"] == "Olivia. In the Lab. With the Revolver."
+
+
+def test_try_cuehash_payload_fetches_tvmaze_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ripknife import cuehash_map
+
+    monkeypatch.setattr(
+        cuehash_map,
+        "lookup_local",
+        lambda _h: None,
+    )
+    monkeypatch.setattr(
+        cuehash_map,
+        "assignments_from_stills",
+        lambda *_a, **_k: [
+            {"title_id": 1, "season": 2, "episode": 16, "name": "Peter"},
+            {"title_id": 3, "season": 2, "episode": 18, "name": "White Tulip"},
+        ],
+    )
+    monkeypatch.setattr(
+        cuehash_map,
+        "library_mkv_paths",
+        lambda _p: [
+            Path("Fringe - 2x16 - Peter.mkv"),
+            Path("Fringe - 2x18 - White Tulip.mkv"),
+        ],
+    )
+    monkeypatch.setattr(
+        "ripknife.tvmaze.fetch_season_episode_names",
+        lambda *_a, **_k: [(17, "Olivia. In the Lab. With the Revolver.")],
+    )
+    payload = cuehash_map.try_cuehash_payload(
+        disc_id="d3",
+        disc_name="Fringe Season 2 Disc 3",
+        titles=[
+            {"index": 1, "source_file": "a.mpls", "duration_sec": 2637},
+            {"index": 2, "source_file": "b.mpls", "duration_sec": 2637},
+            {"index": 3, "source_file": "c.mpls", "duration_sec": 2637},
+        ],
+        disc_hash="ABC",
+        nas_share="/nas/Fringe",
+        stills={1: b"x", 2: b"y"},
+        library_index={"aa": ["Fringe - 2x16 - Peter.mkv"]},
+    )
+    by_id = {t["makemkv_title"]: t for t in payload["tracks"]}
+    assert by_id[1]["title"] == "Peter"
+    assert by_id[2]["title"] == "Olivia. In the Lab. With the Revolver."
+
+
 def test_cached_library_index_skips_unchanged_files(tmp_path: Path) -> None:
     from ripknife.cuehash_map import cached_library_index
 

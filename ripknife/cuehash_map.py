@@ -18,7 +18,7 @@ _EPISODE_RE = re.compile(
 _PLACEHOLDER_TITLE = re.compile(r"(?i)^episode\s+\d+$")
 
 
-def real_episode_title(ep: int, *candidates: str | None) -> str | None:
+def real_episode_title(*candidates: str | None) -> str | None:
     """First non-empty title that is not ``Episode N``."""
     for raw in candidates:
         name = str(raw or "").strip()
@@ -182,13 +182,13 @@ def tv_payload_from_assignments(
                     {"makemkv_title": idx, "reason": f"twin of episode {ep:02d}"}
                 )
                 continue
-            seen_ep.add(key)
-            title = real_episode_title(ep, hit.get("name"), names.get(ep))
+            title = real_episode_title(hit.get("name"), names.get(ep))
             if not title:
                 skips.append(
-                    {"makemkv_title": idx, "reason": "cuehash unlabeled hour title"}
+                    {"makemkv_title": idx, "reason": "cuehash title missing from filename"}
                 )
                 continue
+            seen_ep.add(key)
             tracks.append(
                 {
                     "slot": slot,
@@ -206,7 +206,7 @@ def tv_payload_from_assignments(
     missing = sorted(set(missing_episodes or ()) - {ep for _s, ep in seen_ep})
     if len(unmatched) == 1 and len(missing) == 1:
         ep = missing[0]
-        title = real_episode_title(ep, names.get(ep))
+        title = real_episode_title(names.get(ep))
         if title:
             tracks.append(
                 {
@@ -309,11 +309,14 @@ def try_cuehash_payload(
     try:
         from ripknife.tvmaze import fetch_season_episode_names, show_query_from_disc_name
 
-        q = show_query_from_disc_name(query) or query
-        episode_names = {
-            n: t for n, t in fetch_season_episode_names(q, int(season))
-        }
-    except (OSError, TimeoutError, ValueError, TypeError):
+        q = show if show else (show_query_from_disc_name(query) or query)
+        for pair in fetch_season_episode_names(q, int(season)):
+            if not isinstance(pair, (tuple, list)) or len(pair) < 2:
+                continue
+            n, t = pair[0], pair[1]
+            if isinstance(n, int) and isinstance(t, str) and t.strip():
+                episode_names[n] = t.strip()
+    except (OSError, TimeoutError, ValueError, TypeError, ImportError, AttributeError):
         episode_names = {}
     return tv_payload_from_assignments(
         disc_id=disc_id,
