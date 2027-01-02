@@ -1,0 +1,312 @@
+"""Cuehash lookup and light map — no OpenRouter, no remux of named titles."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from ripknife.discdb import HOUR_MIN_SEC, join_titles, lookup_local, save_record
+from ripknife.identity import still_md5
+from ripknife.models import TvDiscManifest
+
+_EPISODE_RE = re.compile(
+    r"(?:^|[^\w])(?:[sS](\d{1,2})[eE](\d{1,3})|(\d{1,2})x(\d{1,3}))(?:[^\w]|$)"
+)
+
+
+def parse_episode_filename(name: str) -> dict[str, Any] | None:
+    stem = Path(name).stem
+    match = _EPISODE_RE.search(stem)
+    if not match:
+        return None
+    season = int(match.group(1) or match.group(3))
+    episode = int(match.group(2) or match.group(4))
+    title = stem
+    for sep in (" - ", " – "):
+        if sep in stem:
+            title = stem.split(sep)[-1].strip()
+            break
+    return {"season": season, "episode": episode, "title": title}
+
+
+def library_mkv_paths(root: Path) -> list[Path]:
+    if not root.is_dir():
+        return []
+    return sorted(
+        p
+        for p in root.rglob("*.mkv")
+        if p.is_file() and "/_rerip-" not in p.as_posix()
+    )
+
+
+def assignments_from_stills(
+    titles: list[dict[str, Any]],
+    stills: dict[int, bytes],
+    index: dict[str, list[str]],
+    *,
+    md5_of: Callable[[bytes], str] = still_md5,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for row in titles:
+        try:
+            idx = int(row["index"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        jpeg = stills.get(idx) or b""
+        if not jpeg:
+            continue
+        names = {Path(n).name for n in (index.get(md5_of(jpeg)) or [])}
+        if len(names) != 1:
+            continue
+        parsed = parse_episode_filename(next(iter(names)))
+        if not parsed:
+            continue
+        out.append(
+            {
+                "title_id": idx,
+                "season": parsed["season"],
+                "episode": parsed["episode"],
+                "name": parsed["title"],
+                "source_file": row.get("source_file"),
+            }
+        )
+    return out
+
+
+def tv_payload_from_assignments(
+    *,
+    disc_id: str,
+    disc_name: str,
+    show: str,
+    season: int,
+    nas_share: str,
+    titles: list[dict[str, Any]],
+    assignments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    by_id = {
+        int(row["title_id"]): row
+        for row in assignments
+        if row.get("episode") is not None and "title_id" in row
+    }
+    tracks: list[dict[str, Any]] = []
+    skips: list[dict[str, Any]] = []
+    seen_ep: set[int] = set()
+    slot = 1
+    for row in titles:
+        try:
+            idx = int(row["index"])
+            dur = int(row.get("duration_sec") or 0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        hit = by_id.get(idx)
+        if hit:
+            ep = int(hit["episode"])
+            if ep in seen_ep:
+                skips.append(
+                    {"makemkv_title": idx, "reason": f"twin of episode {ep:02d}"}
+                )
+                continue
+            seen_ep.add(ep)
+            tracks.append(
+                {
+                    "slot": slot,
+                    "makemkv_title": idx,
+                    "episode": f"{ep:02d}",
+                    "title": str(hit.get("name") or f"Episode {ep}"),
+                }
+            )
+            slot += 1
+            continue
+        if dur >= HOUR_MIN_SEC:
+            skips.append(
+                {"makemkv_title": idx, "reason": "cuehash unlabeled hour title"}
+            )
+        else:
+            skips.append({"makemkv_title": idx, "reason": "extra"})
+    if not tracks:
+        return {}
+    return {
+        "kind": "tv_disc",
+        "meta": {
+            "id": disc_id,
+            "disc_name": disc_name,
+            "show": show,
+            "season": season,
+            "minlength": 300,
+        },
+        "output": {"season_dir": f"Season {season}", "dir": f"Shows/{show}"},
+        "nas": {
+            "share": nas_share,
+            "movies": False,
+            "subdir": f"Season {season}",
+        },
+        "post": {
+            "eject": True,
+            "copy_to_nas": True,
+            "delete_local_after_nas": False,
+        },
+        "stream_defaults": {"audio_default": "eng", "keep_all_tracks": True},
+        "tracks": tracks,
+        "skips": skips,
+    }
+
+
+def media_from_record(record: dict[str, Any]) -> tuple[str, int]:
+    media = record.get("media") if isinstance(record.get("media"), dict) else {}
+    show = str(media.get("title") or "").strip()
+    season = media.get("season") if isinstance(media.get("season"), int) else None
+    if season is None:
+        for title in record.get("titles") or []:
+            item = title.get("item") if isinstance(title, dict) else None
+            if isinstance(item, dict) and isinstance(item.get("season"), int):
+                season = item["season"]
+                break
+    if season is None:
+        season = 1
+    return show, int(season)
+
+
+def try_cuehash_payload(
+    *,
+    disc_id: str,
+    disc_name: str,
+    titles: list[dict[str, Any]],
+    disc_hash: str | None,
+    nas_share: str,
+    stills: dict[int, bytes] | None = None,
+    library_index: dict[str, list[str]] | None = None,
+    record: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a tv_disc payload from Cuehash or unique library stills. Empty = miss."""
+    rec = record
+    if rec is None and disc_hash:
+        rec = lookup_local(disc_hash)
+    assignments: list[dict[str, Any]] = []
+    show = ""
+    season = 1
+    if rec:
+        assignments = join_titles(titles, rec)
+        show, season = media_from_record(rec)
+    if not assignments and stills and library_index:
+        assignments = assignments_from_stills(titles, stills, library_index)
+        if assignments:
+            season = int(assignments[0]["season"])
+            show = show or Path(nas_share).name
+    if not assignments:
+        return {}
+    if not show:
+        show = Path(nas_share).name or "Unknown"
+    return tv_payload_from_assignments(
+        disc_id=disc_id,
+        disc_name=disc_name,
+        show=show,
+        season=season,
+        nas_share=nas_share,
+        titles=titles,
+        assignments=assignments,
+    )
+
+
+def apply_cuehash_map(
+    *,
+    disc_id: str,
+    disc_name: str,
+    titles: list[dict[str, Any]],
+    disc_hash: str | None,
+    nas_share: str,
+    write_manifest: Callable[[TvDiscManifest], Path],
+    stills: dict[int, bytes] | None = None,
+    library_index: dict[str, list[str]] | None = None,
+    record: dict[str, Any] | None = None,
+    maps_dir: Path | None = None,
+) -> Path | None:
+    payload = try_cuehash_payload(
+        disc_id=disc_id,
+        disc_name=disc_name,
+        titles=titles,
+        disc_hash=disc_hash,
+        nas_share=nas_share,
+        stills=stills,
+        library_index=library_index,
+        record=record,
+    )
+    dest = write_if_mapped(payload, write_manifest)
+    if dest is None:
+        return None
+    if maps_dir is not None and disc_hash and stills and library_index and record is None:
+        assignments = assignments_from_stills(titles, stills, library_index)
+        show, season = Path(nas_share).name, 1
+        if assignments:
+            season = int(assignments[0]["season"])
+            show = show or disc_name
+            persist_light_record(
+                maps_dir,
+                content_hash=disc_hash,
+                volume=disc_name,
+                titles=titles,
+                assignments=assignments,
+                show=show,
+                season=season,
+            )
+    return dest
+
+
+def write_if_mapped(payload: dict[str, Any], write_manifest: Callable[[TvDiscManifest], Path]) -> Path | None:
+    if not payload:
+        return None
+    model = TvDiscManifest.model_validate(payload)
+    return write_manifest(model)
+
+
+def persist_light_record(
+    dest_dir: Path,
+    *,
+    content_hash: str,
+    volume: str,
+    titles: list[dict[str, Any]],
+    assignments: list[dict[str, Any]],
+    show: str,
+    season: int,
+) -> Path:
+    by_id = {int(a["title_id"]): a for a in assignments}
+    rows = []
+    for title in titles:
+        try:
+            idx = int(title["index"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        hit = by_id.get(idx)
+        item: dict[str, Any] = {"type": "episode", "title": "", "season": None, "episode": None}
+        ident: dict[str, Any] = {"method": "hash", "confidence": "low", "profile": "series"}
+        if hit:
+            item = {
+                "type": "episode",
+                "title": hit.get("name") or "",
+                "season": hit.get("season"),
+                "episode": hit.get("episode"),
+            }
+            ident = {
+                "method": "hash",
+                "confidence": "high",
+                "profile": "series",
+                "how": "unique JPEG vs library filename",
+            }
+        rows.append(
+            {
+                "sourceFile": title.get("source_file") or "",
+                "durationSec": title.get("duration_sec"),
+                "size": title.get("size_bytes"),
+                "item": item,
+                "identity": ident,
+            }
+        )
+    record = {
+        "schema": "bd-match/1",
+        "contentHash": content_hash,
+        "volume": volume,
+        "media": {"type": "series", "title": show, "season": season},
+        "titles": rows,
+    }
+    return save_record(dest_dir, record)

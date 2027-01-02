@@ -1365,12 +1365,14 @@ def run_map_agent(
     scan_name = _json_disc_name(scan_json)
 
     from ripknife import discdb
+    from ripknife.cuehash_map import apply_cuehash_map, library_mkv_paths
+    from ripknife.nas import nas_share_for
 
     titles = [t for t in (scan_data.get("titles") or []) if isinstance(t, dict)]
     mount = discdb.disc_mount_root(str(scan_data.get("disc_name") or ""))
     disc_hash = discdb.content_hash_from_root(mount) if mount else None
+    local = discdb.lookup_local(disc_hash) if disc_hash else None
     if disc_hash:
-        local = discdb.lookup_local(disc_hash)
         if local:
             assigns = discdb.join_titles(titles, local)
             append_map_log(
@@ -1399,6 +1401,62 @@ def run_map_agent(
                 match_ctx.notes.append("discdb_miss")
     else:
         append_map_log("discdb skip (no mount hash)")
+
+    label = str(scan_data.get("disc_name") or scan_name or "")
+    show_guess = re.sub(r"\s+season\s+\d+.*", "", label, flags=re.IGNORECASE).strip()
+    show_guess = show_guess.replace("_", " ").strip() or "Unknown"
+    try:
+        share = nas_share_for(kind="tv_disc", animated=False, show=show_guess)
+    except ValueError:
+        share = Path("/mnt/tn-sas/Shows") / show_guess
+
+    stills: dict[int, bytes] | None = None
+    library_index: dict[str, list[str]] | None = None
+    maps_dir = None
+    if disc_hash and local is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+        from ripknife.ffmpeg_ops import extract_still_cluster, write_hour_stills
+        from ripknife.identity import still_md5
+
+        still_dir = scan_json.parent / f"{scan_json.stem}.stills"
+        written = write_hour_stills(device or "dev:/dev/sr0", titles, still_dir)
+        stills = {idx: path.read_bytes() for idx, path in written.items() if path.is_file()}
+        index: dict[str, list[str]] = {}
+        for path in library_mkv_paths(share):
+            jpeg = extract_still_cluster(path)
+            if jpeg:
+                index.setdefault(still_md5(jpeg), []).append(path.name)
+        library_index = index
+        dirs = discdb.db_dirs()
+        maps_dir = next((item for item in dirs if item.is_dir()), dirs[0] if dirs else None)
+
+    dest = None
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        dest = apply_cuehash_map(
+            disc_id=disc_id,
+            disc_name=label or disc_id,
+            titles=titles,
+            disc_hash=disc_hash,
+            nas_share=str(share),
+            write_manifest=_write_ready_manifest,
+            stills=stills,
+            library_index=library_index,
+            record=local,
+            maps_dir=maps_dir,
+        )
+        if dest is not None:
+            append_map_log(f"CUEHASH_MAP {dest}")
+            return 0
+        if disc_hash:
+            append_map_log(f"CUEHASH_MISS hash={disc_hash}")
+            if not background:
+                emit_map_alerts(
+                    disc_id,
+                    MAP_FAIL_OTHER,
+                    logger=logger,
+                    device=device,
+                    detail="cuehash miss and no unique library still",
+                )
+            return 1
 
     def _validate_for_tools(manifest: dict[str, Any]) -> None:
         _validated_manifest(manifest, scan_name, scan_data)
