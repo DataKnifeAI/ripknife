@@ -67,7 +67,7 @@ def set_container_title(path: Path, title: str, *, dry_run: bool = False) -> Non
         logger.warning("mkvpropedit title failed on %s: %s", path.name, detail)
 
 
-STILL_OFFSET_SEC = 180  # past recap/titles; last 90s is preview/credits — do not seek there
+STILL_OFFSET_SEC = 420  # 7 min: past recap + main-title cards over the cold open
 
 
 def extract_still(path: Path, *, offset_sec: int = STILL_OFFSET_SEC) -> bytes:

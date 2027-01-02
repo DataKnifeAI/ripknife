@@ -163,7 +163,7 @@ def test_set_container_title_skips_blank(tmp_path: Path, monkeypatch: pytest.Mon
     set_container_title(dest, "  ")
 
 
-def test_extract_still_seeks_three_minutes(
+def test_extract_still_seeks_seven_minutes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from ripknife.ffmpeg_ops import extract_still
@@ -186,7 +186,7 @@ def test_extract_still_seeks_three_minutes(
     jpeg = extract_still(dest)
     assert jpeg == b"\xff\xd8\xff\xd9"
     assert "-ss" in calls[0]
-    assert "180" in calls[0]
+    assert "420" in calls[0]
     assert str(dest) in calls[0]
 
 

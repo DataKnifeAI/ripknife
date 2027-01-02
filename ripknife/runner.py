@@ -1137,7 +1137,7 @@ def rip_tv_disc(
                         nas_share,
                         disc_id=manifest.meta.id,
                         makemkv_title=idx,
-                        extra_offsets=(180,) if idx != track.makemkv_title else (),
+                        extra_offsets=(420,) if idx != track.makemkv_title else (),
                         season=season,
                         episode=ep,
                     ):
