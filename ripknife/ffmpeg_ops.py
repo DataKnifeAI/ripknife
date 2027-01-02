@@ -146,19 +146,23 @@ def extract_disc_still(
                 except OSError:
                     size = 0
                 if size >= min_bytes:
-                    jpeg = extract_still(mkv, offset_sec=90)
-                    if not jpeg:
-                        jpeg = extract_still(mkv, offset_sec=15)
-                    if jpeg:
-                        break
+                    try:
+                        dur = probe_duration(mkv)
+                    except (OSError, TimeoutError, ValueError, TypeError, subprocess.SubprocessError):
+                        dur = 0
+                    if dur >= 95:
+                        jpeg = extract_still(mkv, offset_sec=90)
+                        if jpeg:
+                            break
             if proc.poll() is not None:
-                mkv = _largest_mkv(staging)
-                if mkv is not None and not jpeg:
-                    jpeg = extract_still(mkv, offset_sec=90)
-                    if not jpeg:
-                        jpeg = extract_still(mkv, offset_sec=15)
                 break
             time.sleep(0.2)
+        if not jpeg:
+            mkv = _largest_mkv(staging)
+            if mkv is not None:
+                jpeg = extract_still(mkv, offset_sec=90)
+                if not jpeg:
+                    jpeg = extract_still(mkv, offset_sec=15)
         return jpeg
     except (OSError, TimeoutError, ValueError, TypeError, subprocess.SubprocessError):
         return b""
@@ -223,7 +227,7 @@ def write_hour_stills(
         if dest.is_file() and dest.stat().st_size >= 4:
             written[idx] = dest
             continue
-        jpeg = extract_disc_still(device, idx)
+        jpeg = extract_disc_still(device, idx, wait_sec=180)
         if not jpeg:
             continue
         dest.write_bytes(jpeg)
