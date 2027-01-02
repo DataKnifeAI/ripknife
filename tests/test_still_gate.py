@@ -132,6 +132,26 @@ def test_keep_leaves_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert final.is_file()
 
 
+def test_first_copy_without_library_file_keeps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = tmp_path / "Fringe"
+    (show / "Season 2").mkdir(parents=True)
+    staging = tmp_path / "out"
+    staging.mkdir()
+    final = staging / "Fringe - 2x17 - Olivia. In the Lab. With the Revolver.mkv"
+    final.write_bytes(b"mkv")
+    monkeypatch.setattr(
+        "ripknife.ffmpeg_ops.extract_still_cluster", lambda *_a, **_k: SOLID
+    )
+    monkeypatch.setattr("ripknife.map_agent.ROOT", tmp_path)
+    ok = confirm_still_or_quarantine(
+        final, "Olivia. In the Lab. With the Revolver.", show, season=2, episode=17
+    )
+    assert ok is True
+    assert final.is_file()
+
+
 def test_pre_rip_disc_still_does_not_block() -> None:
     from ripknife.runner import confirm_disc_title_still
 

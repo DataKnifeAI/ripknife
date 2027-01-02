@@ -408,8 +408,10 @@ def confirm_still_or_quarantine(
     checks: list[bytes] = [ffmpeg_ops.extract_still_cluster(final)]
     for offset in extra_offsets:
         checks.append(ffmpeg_ops.extract_still_cluster(final, center_sec=offset))
-    library_jpeg = None
     lib = library_episode_path(show_dir, season, episode)
+    if season is not None and episode is not None and lib is None:
+        return True
+    library_jpeg = None
     if lib is not None and lib.resolve() != final.resolve():
         library_jpeg = ffmpeg_ops.extract_still_cluster(lib)
     hashed = "unknown"
@@ -1078,8 +1080,14 @@ def rip_tv_disc(
                     for other in manifest.tracks
                     if other.makemkv_title != track.makemkv_title
                 }
+                reserved.update(
+                    int(s.makemkv_title)
+                    for s in getattr(manifest, "skips", None) or []
+                    if getattr(s, "makemkv_title", None) is not None
+                )
                 tried = set(reserved)
                 tried.update(still_rejected_titles(manifest.meta.id))
+                tried.discard(track.makemkv_title)
                 titles = dict(scan_result.titles) if scan_result is not None else {}
                 if idx in tried:
                     nxt = next_same_duration_title(titles, idx, tried)
