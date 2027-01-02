@@ -10,7 +10,12 @@ copies, Cursor `.mdc`).
 
 ## This repository
 
-### Ripknife agent workflow
+- **MakeMKV** decodes, rips, and muxes. **Cuehash** maps. **Ripknife** automates
+  disc-in → Cuehash lookup or build → MakeMKV → copy for Plex.
+- Do not map episodes in Ripknife (no recovery-map LLM). Ask Cuehash for
+  `discs/<CONTENTHASH>.json`; if missing, call Cuehash to build from decoded
+  stills vs library hashes. Optional vision is a Cuehash hint only.
+- Do not commit `.env`, API keys, or live secrets.
 
 ## Fix scripts, do not hand-patch runtime
 
