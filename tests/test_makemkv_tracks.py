@@ -19,6 +19,7 @@ def test_parse_scan_output_keeps_audio_names() -> None:
             'TINFO:0,2,0,"Example"',
             'TINFO:0,9,0,"0:43:00"',
             'TINFO:0,11,0,"1000"',
+            'TINFO:0,16,0,"00071.mpls"',
             'SINFO:0,1,1,0,"Audio"',
             'SINFO:0,1,3,0,"eng"',
             'SINFO:0,1,6,0,"Commentary"',
@@ -46,6 +47,7 @@ def test_parse_scan_output_keeps_audio_names() -> None:
     assert payload["titles"][0]["audio"][0]["name"] == "Commentary"
     assert payload["titles"][0]["audio"][1]["channels"] == 6
     assert payload["titles"][0]["audio"][1]["bitrate_kbps"] == 640
+    assert payload["titles"][0]["source_file"] == "00071.mpls"
 
 
 def test_build_selection_string_keep_all_with_defaults() -> None:

@@ -116,6 +116,7 @@ class MediaMatchContext:
     notes: list[str] = field(default_factory=list)
     fail_closed: bool = False
     fail_reason: str | None = None
+    discdb_assignments: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def required_kind(self) -> str | None:
@@ -139,6 +140,7 @@ class MediaMatchContext:
             "notes": list(self.notes),
             "fail_closed": self.fail_closed,
             "fail_reason": self.fail_reason,
+            "discdb_assignments": list(self.discdb_assignments),
         }
 
 

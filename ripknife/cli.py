@@ -44,6 +44,8 @@ app = typer.Typer(no_args_is_help=True, help="Config-driven MakeMKV disc ripping
 app.add_typer(recover_app, name="recover")
 makemkv_app = typer.Typer(no_args_is_help=True, help="Check or update ~/.local/bin/makemkvcon")
 app.add_typer(makemkv_app, name="makemkv")
+discdb_app = typer.Typer(no_args_is_help=True, help="TheDiscDB lookup and contribute export")
+app.add_typer(discdb_app, name="discdb")
 # No name: flatten so the command is `ripknife youtube URL`, not a nested group.
 app.add_typer(youtube_app)
 console = Console(stderr=True)
@@ -647,6 +649,111 @@ def makemkv_update_cmd(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
     console.print(f"[green]OK[/green] {MAKEMKV_BIN}")
+
+
+@discdb_app.command("lookup")
+def discdb_lookup(
+    content_hash: Annotated[
+        Optional[str],
+        typer.Option("--hash", help="TheDiscDB ContentHash (MD5 of m2ts sizes)"),
+    ] = None,
+    mount: Annotated[
+        Optional[Path],
+        typer.Option("--mount", help="Disc root with BDMV/STREAM (default: auto)"),
+    ] = None,
+) -> None:
+    """Look up a disc. Exit 2 if not in TheDiscDB (writes a contribute bundle)."""
+    from ripknife import discdb
+    from ripknife.paths import ROOT
+
+    disc_hash = (content_hash or "").strip().upper()
+    if not disc_hash:
+        root = mount or discdb.disc_mount_root()
+        if root is None:
+            console.print("No disc mount and no --hash.")
+            raise typer.Exit(code=1)
+        disc_hash = discdb.content_hash_from_root(root) or ""
+        console.print(f"mount  {root}")
+    if not disc_hash:
+        console.print("Could not hash the disc (no STREAM/VIDEO_TS).")
+        raise typer.Exit(code=1)
+    console.print(f"hash   {disc_hash}")
+    data = discdb.query_api(disc_hash)
+    found = discdb.find_disc(data, disc_hash) if data else None
+    if not found:
+        bundle = discdb.write_contribute_bundle(
+            ROOT / "staging" / "discdb-pending",
+            disc_id=disc_hash[:12],
+            content_hash=disc_hash,
+            titles=[],
+        )
+        console.print("[yellow]not in TheDiscDB[/yellow]")
+        console.print(f"bundle {bundle}")
+        console.print(f"submit {discdb.CONTRIBUTE_URL}")
+        raise typer.Exit(code=2)
+    node = found["node"]
+    rel = found["release"]
+    console.print(f"match  {node.get('title')} ({node.get('year')}) {node.get('type')}")
+    console.print(f"release {rel.get('title') or rel.get('slug')}")
+    mapped = [t for t in (found["disc"].get("titles") or []) if t.get("item")]
+    for row in mapped:
+        item = row["item"]
+        console.print(
+            f"  {row.get('sourceFile')}  s{item.get('season')}e{item.get('episode')}  {item.get('title')}"
+        )
+
+
+@discdb_app.command("library")
+def discdb_library(
+    shows: Annotated[
+        Optional[Path],
+        typer.Option("--shows", help="TV library root (default RIPKNIFE_SHOWS_NAS)"),
+    ] = None,
+) -> None:
+    """Compare local show folders to TheDiscDB series titles."""
+    from ripknife import discdb
+    from ripknife.paths import SHOWS_NAS
+
+    root = shows or SHOWS_NAS
+    if not root.is_dir():
+        console.print(f"no library at {root}")
+        raise typer.Exit(code=1)
+    missing = 0
+    for path in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        hits = discdb.search_title(path.name)
+        if hits:
+            console.print(f"IN       {path.name}  ({hits[0].get('title')} {hits[0].get('year')})")
+        else:
+            missing += 1
+            console.print(f"MISSING  {path.name}")
+    if missing:
+        console.print(f"\n{missing} show(s) have no DiscDB title hit. Contribute: {discdb.CONTRIBUTE_URL}")
+        raise typer.Exit(code=2)
+
+
+@discdb_app.command("contribute")
+def discdb_contribute(
+    disc_id: Annotated[str, typer.Argument(help="staging disc id (scan stem)")],
+) -> None:
+    """Write a local DiscDB bundle for a scanned disc. Does not upload."""
+    from ripknife import discdb
+    from ripknife.paths import ROOT, STAGING_ROOT
+
+    scan_json = STAGING_ROOT / "pending" / f"{disc_id}.scan.json"
+    if not scan_json.is_file():
+        console.print(f"no scan {scan_json}")
+        raise typer.Exit(code=1)
+    data = json.loads(scan_json.read_text(encoding="utf-8"))
+    mount = discdb.disc_mount_root(str(data.get("disc_name") or ""))
+    disc_hash = discdb.content_hash_from_root(mount) if mount else ""
+    path = discdb.write_contribute_bundle(
+        ROOT / "staging" / "discdb-pending",
+        disc_id=disc_id,
+        content_hash=disc_hash or "",
+        titles=list(data.get("titles") or []),
+    )
+    console.print(f"bundle {path}")
+    console.print(f"submit {discdb.CONTRIBUTE_URL}  (Chrome/Edge, GitHub login, no video)")
 
 
 def main() -> None:

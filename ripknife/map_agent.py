@@ -1364,6 +1364,42 @@ def run_map_agent(
 
     scan_name = _json_disc_name(scan_json)
 
+    from ripknife import discdb
+
+    titles = [t for t in (scan_data.get("titles") or []) if isinstance(t, dict)]
+    mount = discdb.disc_mount_root(str(scan_data.get("disc_name") or ""))
+    disc_hash = discdb.content_hash_from_root(mount) if mount else None
+    if disc_hash:
+        local = discdb.lookup_local(disc_hash)
+        if local:
+            assigns = discdb.join_titles(titles, local)
+            append_map_log(
+                f"bd-match local hash={disc_hash} assignments={len(assigns)}"
+            )
+            match_ctx.discdb_assignments = assigns
+            match_ctx.notes.append("bd_match_local")
+        else:
+            found = discdb.find_disc(discdb.query_api(disc_hash), disc_hash)
+            if found:
+                assigns = discdb.join_titles(titles, found["disc"])
+                append_map_log(
+                    f"discdb hit title={found['node'].get('title')!r} "
+                    f"hash={disc_hash} assignments={len(assigns)}"
+                )
+                match_ctx.discdb_assignments = assigns
+                match_ctx.notes.append("discdb_hit")
+            else:
+                bundle = discdb.write_contribute_bundle(
+                    ROOT / "staging" / "discdb-pending",
+                    disc_id=disc_id,
+                    content_hash=disc_hash,
+                    titles=titles,
+                )
+                append_map_log(f"discdb miss hash={disc_hash} contribute={bundle}")
+                match_ctx.notes.append("discdb_miss")
+    else:
+        append_map_log("discdb skip (no mount hash)")
+
     def _validate_for_tools(manifest: dict[str, Any]) -> None:
         _validated_manifest(manifest, scan_name, scan_data)
 
