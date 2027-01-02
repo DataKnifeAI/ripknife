@@ -266,3 +266,64 @@ def write_contribute_bundle(
     if makemkv_log:
         (dest_dir / f"{disc_id}.makemkv.log").write_text(makemkv_log, encoding="utf-8")
     return path
+
+
+SCHEMA = "bd-match/1"
+
+
+def db_dirs() -> list[Path]:
+    """RIPKNIFE_DISC_DB, then <config>/discs. Configs stay operator-local."""
+    import os
+
+    dirs: list[Path] = []
+    raw = str(os.environ.get("RIPKNIFE_DISC_DB") or "").strip()
+    if raw:
+        dirs.append(Path(raw))
+    try:
+        from ripknife.paths import config_search_dirs
+
+        for directory in config_search_dirs():
+            dirs.append(directory / "discs")
+    except (OSError, ImportError):
+        pass
+    return dirs
+
+
+def load_record(path: Path) -> dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"disc record must be an object: {path}")
+    return data
+
+
+def save_record(dest_dir: Path, record: dict[str, Any]) -> Path:
+    digest = str(record.get("contentHash") or "").strip().upper()
+    if not digest:
+        raise ValueError("contentHash is required")
+    record = dict(record)
+    record["schema"] = record.get("schema") or SCHEMA
+    record["contentHash"] = digest
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    path = dest_dir / f"{digest}.json"
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def lookup_local(disc_hash: str, db_dir: Path | None = None) -> dict[str, Any] | None:
+    want = (disc_hash or "").strip().upper()
+    if not want:
+        return None
+    roots = [db_dir] if db_dir is not None else db_dirs()
+    for root in roots:
+        if root is None:
+            continue
+        path = Path(root) / f"{want}.json"
+        if not path.is_file():
+            continue
+        try:
+            data = load_record(path)
+        except (OSError, ValueError, json.JSONDecodeError):
+            continue
+        if str(data.get("contentHash") or "").upper() == want:
+            return data
+    return None

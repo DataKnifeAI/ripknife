@@ -106,3 +106,30 @@ def test_query_api_returns_none_offline(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(discdb.urllib.request, "urlopen", boom)
     assert discdb.query_api("DEADBEEF") is None
+
+
+def test_local_store_roundtrip_and_lookup(tmp_path: Path) -> None:
+    from ripknife.discdb import load_record, lookup_local, save_record
+
+    record = {
+        "schema": "bd-match/1",
+        "contentHash": "ABC123",
+        "format": "blu-ray",
+        "media": {"type": "series", "title": "Fringe", "season": 2, "disc": 2},
+        "titles": [
+            {
+                "sourceFile": "00074.mpls",
+                "duration": "0:43:58",
+                "size": 1,
+                "item": {"type": "episode", "title": "Grey Matters", "season": 2, "episode": 10},
+            }
+        ],
+    }
+    path = save_record(tmp_path, record)
+    assert path.name == "ABC123.json"
+    loaded = load_record(path)
+    assert loaded["titles"][0]["item"]["episode"] == 10
+    hit = lookup_local("abc123", tmp_path)
+    assert hit is not None
+    assert hit["contentHash"] == "ABC123"
+    assert lookup_local("nope", tmp_path) is None
