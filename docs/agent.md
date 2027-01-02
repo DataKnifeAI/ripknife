@@ -1,6 +1,6 @@
 # Agent guide
 
-Ripknife detects the disc, maps it, writes the manifest, rips it, and copies it to the library. Episode files, multi-disc joins, and edition names are part of that path. An agent does not identify the title, pick tracks, split episodes, or stitch discs by hand.
+Ripknife detects the disc, asks **Cuehash** for a map (or to build one from decoded stills), drives **MakeMKV**, and copies to the library. It does not invent episode titles. Episode files, multi-disc joins, and edition names are part of that path. An agent does not pick tracks, split episodes, or stitch discs by hand.
 
 Do not start a rip, open a drive, or image a disc while changing the repo. One drive never runs two `makemkvcon mkv` processes.
 

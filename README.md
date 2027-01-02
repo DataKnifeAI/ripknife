@@ -2,13 +2,24 @@
 
 ![Ripknife](docs/ripknife-hero.png)
 
-AI-automated, config-driven disc rip.
+Automation for backing up discs to a local library (Plex). **MakeMKV** decodes, rips, and muxes. **Cuehash** maps pressing → playlist → episode. **Ripknife** runs the pipeline.
 
-Plug in the drive and put in the disc. Ripknife does the rest.
+Insert a disc. Ripknife looks up a Cuehash map. If none exists, it muxes hours, asks Cuehash to **build** the map from decoded stills, then copies named files. It does not invent episode titles.
 
-AI and scripts detect the disc, map it, write the config, rip it, and copy it to the library.
+```
+disc in
+  → Cuehash lookup (discs/<CONTENTHASH>.json)
+      hit  → MakeMKV rip named titles → copy
+      miss → MakeMKV mux hours → Cuehash build → copy → save map
+```
 
-A disc of episodes becomes one file per episode. A movie that spans discs is joined into one file, and only that joined file is copied. Editions are named so the library can show them.
+TV becomes one file per episode. Multi-disc movies are joined; only the join is copied.
+
+## Map (Cuehash)
+
+Cuehash does **not** rip. It uses decoded stills (remux or a 7 min sample), JPEG hashes vs named library files, and optional vision **hints**. Unique hash or a human writes `item`. Vision does not publish the row. Encrypted STREAM cannot name episodes.
+
+Repo: [DataKnifeAI/cuehash](https://github.com/DataKnifeAI/cuehash). Clone it (or set `RIPKNIFE_DISC_DB`) next to `ripknife-configs`.
 
 ## Install
 
@@ -16,19 +27,15 @@ A disc of episodes becomes one file per episode. A movie that spans discs is joi
 curl -fsSL https://raw.githubusercontent.com/DataKnifeAI/ripknife/main/scripts/install.sh | sh
 ```
 
-That installs the latest release to `~/.local/share/ripknife` and starts it. Put an OpenRouter key in `~/.local/share/ripknife/.env`. Point Ripknife at your library folders.
+Installs to `~/.local/share/ripknife` and starts the watchers. Point it at your library folders. An OpenRouter key is optional (Cuehash vision hints only). MakeMKV must be on `PATH` or `~/.local/bin`.
 
 ## Developer
-
-A clone runs in that checkout, not from the release:
 
 ```bash
 git clone https://github.com/DataKnifeAI/ripknife.git && cd ripknife && make dev
 ```
 
-Logs are in `logs/`. Stop with `make watch-stop`.
-
-How the pipeline works, and how to change this repo, is in [docs/](docs/agent.md).
+Logs in `logs/`. Stop with `make watch-stop`. Pipeline: [docs/](docs/agent.md). Agent rules: [AGENTS.md](AGENTS.md).
 
 ## License
 
