@@ -208,6 +208,18 @@ def test_already_ripped_ejects_when_post_eject(
     assert ejected == ["/dev/sr0"]
 
 
+def test_eject_failure_does_not_raise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(_dev: str) -> bool:
+        raise OSError("eject failed")
+
+    monkeypatch.setattr("ripknife.nas.eject_disc", boom)
+    monkeypatch.setattr("ripknife.logging_setup.log_eject_stage", lambda *a, **k: None)
+    manifest = TvDiscManifest.model_validate(_tv_manifest_dict())
+    pipeline._eject_if_requested(manifest)
+
+
 def test_watcher_stop_on_shutdown_callback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

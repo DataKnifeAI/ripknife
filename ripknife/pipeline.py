@@ -969,7 +969,13 @@ def _eject_if_requested(manifest: TvDiscManifest | MovieManifest) -> None:
     if post is not None and not getattr(post, "eject", True):
         log_eject_stage(device, skipped="post.eject: false")
         return
-    ok = eject_disc(device)
+    try:
+        ok = eject_disc(device)
+    except (OSError, TimeoutError, RuntimeError) as exc:
+        logger = logging.getLogger("ripknife")
+        logger.warning("eject after complete failed: %s", exc)
+        log_eject_stage(device, ok=False)
+        return
     log_eject_stage(device, ok=ok)
 
 
@@ -1663,8 +1669,8 @@ def process_ready_manifest(
         logger.info("Output already complete for %s", yaml_path.name)
         move_manifest_yaml(yaml_path, DONE_DIR)
         log_stage("ALREADY_RIPPED", process=PROCESS_RIP, detail=str(label))
-        _eject_if_requested(manifest)
         _post_rip_movie_stitch(manifest, logger)
+        _eject_if_requested(manifest)
         return StepResult(name="process_ready", ok=True, message="already_ripped")
 
     result: StepResult

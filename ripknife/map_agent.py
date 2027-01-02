@@ -1400,10 +1400,13 @@ def run_map_agent(
 
     titles = [t for t in (scan_data.get("titles") or []) if isinstance(t, dict)]
     label = str(scan_data.get("disc_name") or scan_name or "")
+    from ripknife.paths import disc_dev
+
+    tray = disc_dev(device or "dev:/dev/sr0")
     if os.environ.get("PYTEST_CURRENT_TEST"):
         mount = discdb.disc_mount_root(label or None)
     else:
-        mount = discdb.ensure_tray_mounted(device="/dev/sr0", label=label or None)
+        mount = discdb.ensure_tray_mounted(device=tray, label=label or None)
     disc_hash = discdb.content_hash_from_root(mount) if mount else None
     local = discdb.lookup_local(disc_hash) if disc_hash else None
     if disc_hash:
