@@ -82,6 +82,12 @@
 #
 # Never commit `.env` or a real key.
 #
+# MakeMKV CLI lives at `~/.local/bin/makemkvcon` (not AUR `/usr/bin` unless
+# that path wins). Check / install:
+#
+#   PYTHONPATH=. .venv/bin/python -m ripknife makemkv check
+#   PYTHONPATH=. .venv/bin/python -m ripknife makemkv update --from /path/to/makemkvcon
+#
 # Do not also run `make watch-all` while units are active (singleton flock).
 # Stop make watch-all before enabling systemd:
 #   make watch-stop
