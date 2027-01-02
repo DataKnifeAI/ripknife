@@ -1436,7 +1436,7 @@ def run_map_agent(
 
     show_guess = re.sub(r"\s+season\s+\d+.*", "", label, flags=re.IGNORECASE).strip()
     show_guess = show_guess.replace("_", " ").strip() or "Unknown"
-    merged_env = llm.merge_repo_env(None if env is None else dict(env))
+    merged_env = merge_repo_env(None if env is None else dict(env))
     shows_root = Path(
         str(merged_env.get("RIPKNIFE_SHOWS_NAS") or os.environ.get("RIPKNIFE_SHOWS_NAS") or "")
         or "/mnt/tn-sas/Shows"
