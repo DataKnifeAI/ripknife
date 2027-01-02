@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -39,6 +40,47 @@ def library_mkv_paths(root: Path) -> list[Path]:
         for p in root.rglob("*.mkv")
         if p.is_file() and "/_rerip-" not in p.as_posix()
     )
+
+
+def cached_library_index(
+    root: Path,
+    cache: Path,
+    hasher: Callable[[Path], bytes],
+    *,
+    md5_of: Callable[[bytes], str] = still_md5,
+) -> dict[str, list[str]]:
+    """JPEG MD5 → filenames. Skip ffmpeg when path+mtime+size are unchanged."""
+    prev_files: dict[str, Any] = {}
+    if cache.is_file():
+        try:
+            raw = json.loads(cache.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("files"), dict):
+                prev_files = dict(raw["files"])
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            prev_files = {}
+    files_state: dict[str, Any] = {}
+    index: dict[str, list[str]] = {}
+    for path in library_mkv_paths(root):
+        key = str(path)
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        mtime, size = int(st.st_mtime), int(st.st_size)
+        old = prev_files.get(key) if isinstance(prev_files.get(key), dict) else {}
+        digest = str(old.get("md5") or "")
+        if not (old.get("mtime") == mtime and old.get("size") == size and digest):
+            jpeg = hasher(path)
+            digest = md5_of(jpeg) if jpeg else ""
+        files_state[key] = {"mtime": mtime, "size": size, "md5": digest}
+        if digest:
+            index.setdefault(digest, []).append(path.name)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(
+        json.dumps({"files": files_state}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return index
 
 
 def assignments_from_stills(

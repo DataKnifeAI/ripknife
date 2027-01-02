@@ -105,3 +105,25 @@ def test_apply_cuehash_hit_writes_manifest(tmp_path: Path) -> None:
         record=record,
     )
     assert dest == written[0]
+
+
+def test_cached_library_index_skips_unchanged_files(tmp_path: Path) -> None:
+    from ripknife.cuehash_map import cached_library_index
+
+    lib = tmp_path / "Season 2"
+    lib.mkdir()
+    mkv = lib / "Fringe - 2x01 - A New Day in the Old Town.mkv"
+    mkv.write_bytes(b"x")
+    cache = tmp_path / "library.json"
+    calls: list[Path] = []
+
+    def hasher(path: Path) -> bytes:
+        calls.append(path)
+        return b"\xff\xd8" + b"J" * 20_000
+
+    first = cached_library_index(lib, cache, hasher, md5_of=lambda _j: "aaa")
+    assert calls == [mkv]
+    assert first["aaa"] == [mkv.name]
+    second = cached_library_index(lib, cache, hasher, md5_of=lambda _j: "aaa")
+    assert calls == [mkv]
+    assert second["aaa"] == [mkv.name]
