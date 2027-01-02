@@ -67,7 +67,7 @@ def set_container_title(path: Path, title: str, *, dry_run: bool = False) -> Non
         logger.warning("mkvpropedit title failed on %s: %s", path.name, detail)
 
 
-STILL_OFFSET_SEC = 180
+STILL_OFFSET_SEC = 180  # past recap/titles; last 90s is preview/credits — do not seek there
 
 
 def extract_still(path: Path, *, offset_sec: int = STILL_OFFSET_SEC) -> bytes:
@@ -107,10 +107,14 @@ def extract_still_cluster(
     center_sec: int = STILL_OFFSET_SEC,
     deltas: tuple[int, ...] = (-8, 0, 8),
 ) -> bytes:
-    """A few frames around the mark; skip tiny transition JPEGs."""
+    """A few frames around the mark; skip tiny transitions; stay out of recap/preview."""
     from ripknife.identity import first_solid_jpeg
 
-    frames = [extract_still(path, offset_sec=max(0, center_sec + d)) for d in deltas]
+    recap, preview = 90, 90
+    frames = []
+    for d in deltas:
+        off = max(recap, center_sec + d)
+        frames.append(extract_still(path, offset_sec=off))
     return first_solid_jpeg(frames)
 
 
