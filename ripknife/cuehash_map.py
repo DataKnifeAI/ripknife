@@ -15,6 +15,16 @@ from ripknife.models import TvDiscManifest
 _EPISODE_RE = re.compile(
     r"(?:^|[^\w])(?:[sS](\d{1,2})[eE](\d{1,3})|(\d{1,2})x(\d{1,3}))(?:[^\w]|$)"
 )
+_PLACEHOLDER_TITLE = re.compile(r"(?i)^episode\s+\d+$")
+
+
+def real_episode_title(*candidates: str | None) -> str | None:
+    """First non-empty title that is not ``Episode N``."""
+    for raw in candidates:
+        name = str(raw or "").strip()
+        if name and not _PLACEHOLDER_TITLE.fullmatch(name):
+            return name
+    return None
 
 
 def parse_episode_filename(name: str) -> dict[str, Any] | None:
@@ -143,6 +153,7 @@ def tv_payload_from_assignments(
     titles: list[dict[str, Any]],
     assignments: list[dict[str, Any]],
     missing_episodes: set[int] | None = None,
+    episode_names: dict[int, str] | None = None,
 ) -> dict[str, Any]:
     by_id = {
         int(row["title_id"]): row
@@ -155,6 +166,7 @@ def tv_payload_from_assignments(
     unmatched: list[int] = []
     slot = 1
     season_n = int(season)
+    names = episode_names or {}
     for row in titles:
         try:
             idx = int(row["index"])
@@ -170,13 +182,19 @@ def tv_payload_from_assignments(
                     {"makemkv_title": idx, "reason": f"twin of episode {ep:02d}"}
                 )
                 continue
+            title = real_episode_title(hit.get("name"), names.get(ep))
+            if not title:
+                skips.append(
+                    {"makemkv_title": idx, "reason": "cuehash title missing from filename"}
+                )
+                continue
             seen_ep.add(key)
             tracks.append(
                 {
                     "slot": slot,
                     "makemkv_title": idx,
                     "episode": f"{ep:02d}",
-                    "title": str(hit.get("name") or f"Episode {ep}"),
+                    "title": title,
                 }
             )
             slot += 1
@@ -188,15 +206,21 @@ def tv_payload_from_assignments(
     missing = sorted(set(missing_episodes or ()) - {ep for _s, ep in seen_ep})
     if len(unmatched) == 1 and len(missing) == 1:
         ep = missing[0]
-        tracks.append(
-            {
-                "slot": slot,
-                "makemkv_title": unmatched[0],
-                "episode": f"{ep:02d}",
-                "title": f"Episode {ep}",
-            }
-        )
-        slot += 1
+        title = real_episode_title(names.get(ep))
+        if title:
+            tracks.append(
+                {
+                    "slot": slot,
+                    "makemkv_title": unmatched[0],
+                    "episode": f"{ep:02d}",
+                    "title": title,
+                }
+            )
+            slot += 1
+        else:
+            skips.append(
+                {"makemkv_title": unmatched[0], "reason": "cuehash unlabeled hour title"}
+            )
     else:
         for idx in unmatched:
             skips.append(
@@ -280,6 +304,20 @@ def try_cuehash_payload(
             present.add(int(parsed["episode"]))
     nums = [int(a["episode"]) for a in assignments]
     missing = set(range(min(nums), max(nums) + 1)) - present if nums else set()
+    episode_names: dict[int, str] = {}
+    query = show or disc_name
+    try:
+        from ripknife.tvmaze import fetch_season_episode_names, show_query_from_disc_name
+
+        q = show if show else (show_query_from_disc_name(query) or query)
+        for pair in fetch_season_episode_names(q, int(season)):
+            if not isinstance(pair, (tuple, list)) or len(pair) < 2:
+                continue
+            n, t = pair[0], pair[1]
+            if isinstance(n, int) and isinstance(t, str) and t.strip():
+                episode_names[n] = t.strip()
+    except (OSError, TimeoutError, ValueError, TypeError, ImportError, AttributeError):
+        episode_names = {}
     return tv_payload_from_assignments(
         disc_id=disc_id,
         disc_name=disc_name,
@@ -289,6 +327,7 @@ def try_cuehash_payload(
         titles=titles,
         assignments=assignments,
         missing_episodes=missing,
+        episode_names=episode_names,
     )
 
 
