@@ -186,3 +186,31 @@ def test_append_cuehash_log_writes_cuehash_and_map(tmp_path: Path, monkeypatch: 
     assert "CUEHASH hash=ABC lookup=miss" in (tmp_path / "cuehash.log").read_text(encoding="utf-8")
     assert "CUEHASH hash=ABC lookup=miss" in (tmp_path / "map.log").read_text(encoding="utf-8")
     assert stages and stages[0][0] == "CUEHASH"
+
+
+def test_append_cuehash_log_sample_is_n_of_m(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ripknife import map_agent
+
+    monkeypatch.setattr(map_agent, "MAP_LOG", tmp_path / "map.log")
+    monkeypatch.setattr(map_agent, "CUEHASH_LOG", tmp_path / "cuehash.log")
+    progress: list[tuple] = []
+    monkeypatch.setattr(
+        "ripknife.logging_setup.log_progress",
+        lambda stage, current, total, **kw: progress.append((stage, current, total, kw.get("detail"))),
+    )
+    monkeypatch.setattr("ripknife.logging_setup.log_stage", lambda *a, **k: None)
+    map_agent.append_cuehash_log("CUEHASH sample 3/7 title=4 mux")
+    map_agent.append_cuehash_log("CUEHASH sample 3/7 title=4 ok [+7m51s]")
+    assert progress[0] == ("CUEHASH", 3, 7, "title=4 mux")
+    assert progress[1] == ("CUEHASH", 3, 7, "title=4 ok [+7m51s]")
+
+
+def test_cuehash_sample_line_includes_elapsed() -> None:
+    from ripknife.map_agent import cuehash_sample_line
+
+    assert cuehash_sample_line(4, "mux", current=3, total=7) == "CUEHASH sample 3/7 title=4 mux"
+    assert cuehash_sample_line(4, "ok", current=3, total=7, elapsed_sec=471) == (
+        "CUEHASH sample 3/7 title=4 ok [+7m51s]"
+    )
