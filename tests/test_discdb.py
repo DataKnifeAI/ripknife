@@ -96,6 +96,9 @@ def test_media_match_context_exposes_discdb_assignments() -> None:
     ctx = MediaMatchContext(shape=DiscShape.TV)
     ctx.discdb_assignments = [{"title_id": 4, "episode": 10, "name": "Grey Matters"}]
     assert ctx.to_dict()["discdb_assignments"][0]["episode"] == 10
+
+
+def test_query_api_returns_none_offline(monkeypatch: pytest.MonkeyPatch) -> None:
     from ripknife import discdb
 
     def boom(*_a, **_k):
