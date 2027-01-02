@@ -153,3 +153,54 @@ def test_pre_rip_disc_still_empty_keeps(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr("ripknife.ffmpeg_ops.extract_disc_still", lambda *_a, **_k: b"")
     assert confirm_disc_title_still("dev:/dev/sr0", 5, "White Tulip") is True
+
+
+def test_library_hash_match_skips_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    show = tmp_path / "Fringe"
+    season = show / "Season 2"
+    season.mkdir(parents=True)
+    library = season / "Fringe - 2x07 - Of Human Action.mkv"
+    library.write_bytes(b"nas")
+    staging = tmp_path / "out"
+    staging.mkdir()
+    final = staging / "Fringe - 2x07 - Of Human Action.mkv"
+    final.write_bytes(b"new")
+
+    def still(path: Path, **_k: object) -> bytes:
+        return b"\xff\xd8same"
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", still)
+    monkeypatch.setattr(
+        "ripknife.llm.verify_episode_still",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("llm should not run")),
+    )
+    ok = confirm_still_or_quarantine(
+        final, "Of Human Action", show, season=2, episode=7
+    )
+    assert ok is True
+    assert final.is_file()
+
+
+def test_library_hash_mismatch_discards_without_llm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show = tmp_path / "Fringe"
+    season = show / "Season 2"
+    season.mkdir(parents=True)
+    library = season / "Fringe - 2x07 - Of Human Action.mkv"
+    library.write_bytes(b"nas")
+    staging = tmp_path / "out"
+    staging.mkdir()
+    final = staging / "Fringe - 2x07 - Of Human Action.mkv"
+    final.write_bytes(b"new")
+
+    def still(path: Path, **_k: object) -> bytes:
+        return b"\xff\xd8lib" if path == library else b"\xff\xd8new"
+
+    monkeypatch.setattr("ripknife.ffmpeg_ops.extract_still", still)
+    monkeypatch.setattr("ripknife.llm.verify_episode_still", lambda *_a, **_k: "keep")
+    ok = confirm_still_or_quarantine(
+        final, "Of Human Action", show, season=2, episode=7
+    )
+    assert ok is False
+    assert not final.exists()
