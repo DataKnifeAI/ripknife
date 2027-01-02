@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ripknife import ffmpeg_ops, llm
+from ripknife import ffmpeg_ops
 from ripknife.logging_setup import (
     PROCESS_RIP,
     log_copy_result,
@@ -394,38 +394,36 @@ def confirm_still_or_quarantine(
     season: int | None = None,
     episode: int | None = None,
     expected_still_md5: str | None = None,
+    copy_to_nas: bool = True,
 ) -> bool:
     """True to copy. False after a still mismatch (file moved off Season N).
 
-    JPEG MD5 vs Cuehash / library remux is high confidence. Vision is fallback.
-    ``show_dir`` is manifest ``nas.share`` (``Shows/<Show>`` or ``Anime/<Show>``).
-    Quarantine is ``<show>/_rerip-still-mismatch/``.
+    JPEG MD5 vs Cuehash / library remux is high confidence. No vision keep.
+    Unknown or empty still leftover for audit. Skipped when not copying to NAS.
     """
+    if not copy_to_nas:
+        return True
     from ripknife.identity import decide_identity, library_episode_path
 
-    checks: list[bytes] = [ffmpeg_ops.extract_still(final)]
+    checks: list[bytes] = [ffmpeg_ops.extract_still_cluster(final)]
     for offset in extra_offsets:
-        checks.append(ffmpeg_ops.extract_still(final, offset_sec=offset))
+        checks.append(ffmpeg_ops.extract_still_cluster(final, center_sec=offset))
     library_jpeg = None
     lib = library_episode_path(show_dir, season, episode)
     if lib is not None and lib.resolve() != final.resolve():
-        library_jpeg = ffmpeg_ops.extract_still(lib)
-    hashed = decide_identity(
-        checks[0] if checks else b"",
-        expected_md5=expected_still_md5,
-        library_jpeg=library_jpeg,
-    )
-    if hashed == "keep":
-        return True
-    if hashed == "unknown":
-        for jpeg in checks:
-            action = llm.verify_episode_still(label, jpeg)
-            if action == "discard":
-                hashed = "discard"
-                break
-        else:
+        library_jpeg = ffmpeg_ops.extract_still_cluster(lib)
+    hashed = "unknown"
+    for jpeg in checks:
+        hashed = decide_identity(
+            jpeg,
+            expected_md5=expected_still_md5,
+            library_jpeg=library_jpeg,
+        )
+        if hashed == "keep":
             return True
-    logger.warning("still mismatch discard %s (%s)", final.name, label)
+        if hashed == "discard":
+            break
+    logger.warning("still leftover %s (%s) identity=%s", final.name, label, hashed)
     if disc_id is not None and makemkv_title is not None:
         from ripknife.map_agent import record_still_reject
 
@@ -451,22 +449,9 @@ def confirm_disc_title_still(
     label: str,
     disc_id: str | None = None,
 ) -> bool:
-    """True to rip. False when a disc still already mismatches the label."""
-    jpeg = ffmpeg_ops.extract_disc_still(device, title_index, wait_sec=180)
-    if not jpeg:
-        return True
-    action = llm.verify_episode_still(label, jpeg)
-    if action != "discard":
-        return True
-    logger.warning("pre-rip still mismatch title %s (%s)", title_index, label)
-    if disc_id is not None:
-        from ripknife.map_agent import record_still_reject
-
-        try:
-            record_still_reject(disc_id, title_index)
-        except (OSError, TypeError, ValueError):
-            pass
-    return False
+    """True to rip. Pre-rip vision does not gate; post-rip hash leftovers instead."""
+    _ = (device, title_index, label, disc_id)
+    return True
 
 
 def _postprocess_ripped(
@@ -786,6 +771,7 @@ def rip_tv_disc(
                             makemkv_title=track.makemkv_title,
                             season=track_season(manifest, track),
                             episode=out_cfg.episode,
+                            copy_to_nas=manifest.post.copy_to_nas,
                         ):
                             continue
                         dur = ffmpeg_ops.probe_duration(final)
@@ -1027,6 +1013,7 @@ def rip_tv_disc(
                         makemkv_title=track.makemkv_title,
                         season=track_season(manifest, track),
                         episode=track.episode,
+                        copy_to_nas=manifest.post.copy_to_nas,
                     )
                     clear_rip_progress()
                     if kept:
@@ -1137,9 +1124,10 @@ def rip_tv_disc(
                         nas_share,
                         disc_id=manifest.meta.id,
                         makemkv_title=idx,
-                        extra_offsets=(180,) if idx != track.makemkv_title else (),
+                        extra_offsets=(420,) if idx != track.makemkv_title else (),
                         season=season,
                         episode=ep,
+                        copy_to_nas=manifest.post.copy_to_nas,
                     ):
                         stats.episodes_written.append(f"{season}x{ep}")
                         logger.info("  %ss -> %s", dur, final.name)

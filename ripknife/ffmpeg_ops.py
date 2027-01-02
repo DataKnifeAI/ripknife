@@ -67,7 +67,7 @@ def set_container_title(path: Path, title: str, *, dry_run: bool = False) -> Non
         logger.warning("mkvpropedit title failed on %s: %s", path.name, detail)
 
 
-STILL_OFFSET_SEC = 180
+STILL_OFFSET_SEC = 420  # 7 min: past recap + main-title cards over the cold open
 
 
 def extract_still(path: Path, *, offset_sec: int = STILL_OFFSET_SEC) -> bytes:
@@ -99,6 +99,36 @@ def extract_still(path: Path, *, offset_sec: int = STILL_OFFSET_SEC) -> bytes:
     if proc.returncode != 0 or not proc.stdout:
         return b""
     return bytes(proc.stdout)
+
+
+def extract_still_cluster(
+    path: Path,
+    *,
+    center_sec: int = STILL_OFFSET_SEC,
+    deltas: tuple[int, ...] = (-8, 0, 8),
+) -> bytes:
+    """A few frames around the mark; skip tiny transitions; stay out of recap/preview."""
+    from ripknife.identity import first_solid_jpeg, still_center
+
+    try:
+        duration = float(probe_duration(path))
+    except (OSError, RuntimeError, TypeError, ValueError, subprocess.CalledProcessError):
+        duration = -1.0
+    if duration <= 0:
+        center = float(center_sec)
+        frames = [
+            extract_still(path, offset_sec=max(0, int(center + d))) for d in deltas
+        ]
+        return first_solid_jpeg(frames)
+    center = still_center(duration, preferred=float(center_sec))
+    recap = 90.0
+    frames = []
+    for d in deltas:
+        off = int(max(0.0, min(duration or center, center + d)))
+        if duration > recap * 2:
+            off = int(max(recap, min(duration - recap, center + d)))
+        frames.append(extract_still(path, offset_sec=off))
+    return first_solid_jpeg(frames)
 
 
 def extract_disc_still(
